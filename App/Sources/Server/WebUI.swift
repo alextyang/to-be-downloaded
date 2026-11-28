@@ -1369,13 +1369,27 @@ enum WebUI {
                   <div class="srow">
                     <div class="srow-info">
                       <span class="srow-name">Cookies</span>
-                      <span class="srow-desc">${s.hasCookieFile && s.useCookieFile ? "Using headless cookies.txt" : "For age-gated or member videos"}</span>
+                      <span class="srow-desc">${s.hasCookieFile && s.useCookieFile ? "Using headless cookies.txt · falls back automatically" : "Preferred source tried first; falls back to other verified browsers automatically"}</span>
                     </div>
                     <select id="sCookieMode">
                       <option value="off" ${cookieMode==="off"?"selected":""}>Off</option>
                       <option value="file" ${cookieMode==="file"?"selected":""}>cookies.txt file</option>
                       ${(s.installedBrowsers || []).map(b => `<option value="browser:${b}" ${cookieMode==="browser:"+b?"selected":""}>${b}</option>`).join("")}
                     </select>
+                  </div>
+                  ${(s.browserPermissions || []).map(bp => `
+                  <div class="srow">
+                    <div class="srow-info">
+                      <span class="srow-name">${esc(bp.label)}${cookieMode === "browser:" + bp.id ? " · Preferred" : ""}</span>
+                      <span class="srow-desc">${esc(bp.detail)}</span>
+                    </div>
+                    <button class="sbtn s-verify-browser" data-browser="${esc(bp.id)}" type="button">${bp.verified ? "Verify Again" : "Verify"}</button>
+                  </div>`).join("")}
+                  <div class="srow">
+                    <div class="srow-info">
+                      <span class="srow-name">Permission signature</span>
+                      <span class="srow-desc">${s.signedByDeveloperID ? "Signed by Developer ID (76JE9YNX29) · permissions persist across updates" : "Ad-hoc signature"}</span>
+                    </div>
                   </div>
                   ${cookieMode === "file" ? `
                   <div class="srow-col">
@@ -1477,6 +1491,21 @@ enum WebUI {
                 body: JSON.stringify({ content: "" })
               });
               if (res.ok) { serverSettings = await res.json(); renderSettings(); }
+            });
+            document.querySelectorAll(".s-verify-browser").forEach(btn => {
+              btn.onclick = async () => {
+                const browser = btn.getAttribute("data-browser");
+                btn.disabled = true;
+                btn.textContent = "Verifying…";
+                try {
+                  const res = await fetch("/api/cookies/verify", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ browser })
+                  });
+                  if (res.ok) { serverSettings = await res.json(); renderSettings(); }
+                } catch(_) {}
+              };
             });
           }
 

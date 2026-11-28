@@ -365,6 +365,8 @@ final class AppUpdater: ObservableObject {
             .appendingPathComponent("Contents/MacOS/\(plist["CFBundleExecutable"] as? String ?? "")").path)
         else { throw UpdateError.unexpectedContents("no executable inside") }
 
+        try CodeSignature.verifyDeveloperID(at: app, teamIdentifier: AppConfig.signingTeam)
+
         return app
     }
 

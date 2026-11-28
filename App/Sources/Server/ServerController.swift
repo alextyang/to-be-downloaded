@@ -107,10 +107,30 @@ final class ServerController: ObservableObject {
         jsonResponse(["error": message], status: status)
     }
 
-    private static func makeSettingsDTO(updater: EngineUpdater?) -> SettingsDTO {
+    private static func makeSettingsDTO(
+        updater: EngineUpdater?,
+        overrides: [CookieBrowser: CookieBrowser.VerificationState] = [:]
+    ) -> SettingsDTO {
         let s = AppSettings.shared
         let installed = CookieBrowser.installed { id in
             NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) != nil
+        }
+        let safariOK = CookieBrowser.canReadSafariCookies()
+        let permissions = installed.map { browser in
+            let state = overrides[browser] ?? CookieBrowser.passiveState(
+                for: browser,
+                verifiedBrowsers: s.verifiedCookieBrowsers,
+                verifiedCounts: s.verifiedCookieCounts,
+                canReadSafari: safariOK
+            )
+            return BrowserPermissionDTO(
+                id: browser.rawValue,
+                label: browser.label,
+                status: state.statusCode,
+                detail: state.detail(for: browser),
+                verified: state.isVerified,
+                cookieCount: state.verifiedCookieCount
+            )
         }
         return SettingsDTO(
             defaultKind: s.defaultKind.rawValue,
@@ -133,7 +153,9 @@ final class ServerController: ObservableObject {
             useCookieFile: s.useCookieFile,
             hasCookieFile: CookieBrowser.hasCookieFile,
             cookieBrowser: s.cookieBrowser?.rawValue,
-            installedBrowsers: installed.map(\.rawValue)
+            installedBrowsers: installed.map(\.rawValue),
+            browserPermissions: permissions,
+            signedByDeveloperID: CodeSignature.isSignedByUs()
         )
     }
 
@@ -503,6 +525,29 @@ final class ServerController: ObservableObject {
                 AppSettings.shared.useCookieFile = true
                 downloads.reconfigure()
                 return Self.makeSettingsDTO(updater: updater)
+            }
+            return Self.jsonResponse(updated)
+        }
+
+        // Probe & verify browser cookie readability without network calls
+        await server.appendRoute("POST /api/cookies/verify") { request in
+            guard let body = try? await request.bodyData,
+                  let dto = try? JSONDecoder().decode(CookieVerifyRequestDTO.self, from: body),
+                  let browser = CookieBrowser(rawValue: dto.browser) else {
+                return Self.errorResponse("invalid browser", status: .badRequest)
+            }
+            guard let ytDlp = try? BinaryLocator.effectiveYtDlp() else {
+                return Self.errorResponse("yt-dlp executable is missing", status: .internalServerError)
+            }
+            let state = await CookieBrowser.verify(browser: browser, ytDlp: ytDlp)
+            let updated = await MainActor.run {
+                if case .verified(let count) = state {
+                    AppSettings.shared.recordBrowserVerified(browser, cookieCount: count)
+                } else {
+                    AppSettings.shared.clearBrowserVerification(browser)
+                }
+                downloads.reconfigure()
+                return Self.makeSettingsDTO(updater: updater, overrides: [browser: state])
             }
             return Self.jsonResponse(updated)
         }

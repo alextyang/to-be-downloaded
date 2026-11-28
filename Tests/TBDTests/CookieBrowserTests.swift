@@ -143,4 +143,85 @@ final class CookieBrowserTests: XCTestCase {
         }
         XCTAssertEqual(args[index + 1], "firefox")
     }
+
+    // MARK: - Verification parsing, fallback chain, and argument swapping
+
+    func testParseVerificationOutputExtractsCookieCount() {
+        let out = """
+        [generic] Extracting URL: cookies://probe
+        Extracting cookies from firefox
+        Extracted 42 cookies from firefox
+        ERROR: Unable to handle request: Unsupported url scheme: "cookies"
+        """
+        XCTAssertEqual(
+            CookieBrowser.parseVerificationOutput(stdout: out, stderr: "", browser: .firefox),
+            .verified(cookieCount: 42)
+        )
+    }
+
+    func testParseVerificationOutputExplainsPermissionFailure() {
+        let err = "ERROR: [Errno 1] Operation not permitted: '/Users/x/Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies'"
+        let state = CookieBrowser.parseVerificationOutput(stdout: "", stderr: err, browser: .safari)
+        if case .failed(let msg) = state {
+            XCTAssertTrue(msg.contains("Full Disk Access"))
+        } else {
+            XCTFail("Expected .failed state, got \(state)")
+        }
+    }
+
+    func testFallbackChainOrderingAndSafariExclusion() {
+        let chain = CookieBrowser.fallbackChain(
+            preferred: .chrome,
+            useCookieFile: false,
+            hasCookieFile: false,
+            installed: [.safari, .chrome, .firefox, .brave],
+            verified: [.firefox],
+            canReadSafari: false,
+            hasDatabase: { $0 != .brave }
+        )
+        XCTAssertEqual(chain, [.browser(.chrome), .browser(.firefox), .none])
+    }
+
+    func testFallbackChainPrefersNoneFirstWhenOffThenReadableBrowsers() {
+        let cookieURL = URL(fileURLWithPath: "/tmp/cookies.txt")
+        let chain = CookieBrowser.fallbackChain(
+            preferred: nil,
+            useCookieFile: false,
+            hasCookieFile: true,
+            cookieFileURL: cookieURL,
+            installed: [.safari, .chrome, .firefox],
+            verified: [.chrome],
+            canReadSafari: true,
+            hasDatabase: { _ in true }
+        )
+        XCTAssertEqual(chain, [
+            .none,
+            .cookieFile(cookieURL),
+            .browser(.safari),
+            .browser(.chrome),
+            .browser(.firefox),
+        ])
+    }
+
+    func testShouldFallbackMatchesAuthCookieAndXErrorsOnly() {
+        XCTAssertTrue(CookieBrowser.shouldFallback(forError: "Failed to decrypt with Chrome Safe Storage"))
+        XCTAssertTrue(CookieBrowser.shouldFallback(forError: "[twitter] 123: This tweet is age-restricted / NSFW"))
+        XCTAssertTrue(CookieBrowser.shouldFallback(forError: "Sign in to confirm you're not a bot"))
+        XCTAssertTrue(CookieBrowser.shouldFallback(forError: "HTTP Error 403: Forbidden"))
+        XCTAssertFalse(CookieBrowser.shouldFallback(forError: "Video unavailable"))
+        XCTAssertFalse(CookieBrowser.shouldFallback(forError: "Requested format is not available"))
+    }
+
+    func testReplacingCookieArgumentsSwapsFlagsCleanly() {
+        let initial = ["--js-runtimes", "quickjs:/qjs", "--cookies-from-browser", "chrome", "--cache-dir", "/tmp/c"]
+        let withFirefox = DownloadEngine.replacingCookieArguments(in: initial, with: .browser(.firefox))
+        XCTAssertEqual(withFirefox, ["--js-runtimes", "quickjs:/qjs", "--cache-dir", "/tmp/c", "--cookies-from-browser", "firefox"])
+
+        let withNone = DownloadEngine.replacingCookieArguments(in: withFirefox, with: .none)
+        XCTAssertEqual(withNone, ["--js-runtimes", "quickjs:/qjs", "--cache-dir", "/tmp/c"])
+
+        let fileURL = URL(fileURLWithPath: "/tmp/cookies.txt")
+        let withFile = DownloadEngine.replacingCookieArguments(in: withNone, with: .cookieFile(fileURL))
+        XCTAssertEqual(withFile, ["--js-runtimes", "quickjs:/qjs", "--cache-dir", "/tmp/c", "--cookies", "/tmp/cookies.txt"])
+    }
 }

@@ -31,6 +31,9 @@ final class DownloadManager: ObservableObject {
     /// Already-extracted metadata, by video identifier, and in-flight extractions.
     private var metadataCache: [String: MediaMetadata] = [:]
     private var metadataTasks: [String: Task<MediaMetadata?, Never>] = [:]
+    private var workingCookieSource: [String: CookieSource] = [:]
+    private var jobCookieCandidates: [UUID: [CookieSource]] = [:]
+    private var jobCookieIndex: [UUID: Int] = [:]
 
     /// Persistent library fed with each successful download.
     let library: LibraryStore
@@ -98,7 +101,23 @@ final class DownloadManager: ObservableObject {
 
     /// (Re)builds the engine from current settings (output folder).
     /// Called on startup and after a folder change in Settings.
-    func reconfigure() { buildEngine() }
+    func reconfigure() {
+        workingCookieSource.removeAll()
+        buildEngine()
+    }
+
+    static func currentCookieChain() -> [CookieSource] {
+        let s = AppSettings.shared
+        let installed = CookieBrowser.installed { id in
+            NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) != nil
+        }
+        return CookieBrowser.fallbackChain(
+            preferred: s.cookieBrowser,
+            useCookieFile: s.useCookieFile,
+            installed: installed,
+            verified: s.verifiedCookieBrowsers
+        )
+    }
 
     private func buildEngine() {
         do {
@@ -274,12 +293,28 @@ final class DownloadManager: ObservableObject {
             let job = jobs[index]
             // The job's metadata often arrives after this point, but the link
             // preview has usually read the same video already.
+            let key = YouTubeLink.videoID(from: job.url) ?? job.url
             let originalLanguage = job.metadata?.language
-                ?? metadataCache[YouTubeLink.videoID(from: job.url) ?? job.url]?.language
+                ?? metadataCache[key]?.language
+            let candidates: [CookieSource]
+            if let existing = jobCookieCandidates[job.id], !existing.isEmpty {
+                candidates = existing
+            } else {
+                var chain = Self.currentCookieChain()
+                if let known = workingCookieSource[key] {
+                    chain.removeAll { $0 == known }
+                    chain.insert(known, at: 0)
+                }
+                jobCookieCandidates[job.id] = chain
+                jobCookieIndex[job.id] = 0
+                candidates = chain
+            }
+            let idx = min(jobCookieIndex[job.id] ?? 0, max(0, candidates.count - 1))
+            let source = candidates.isEmpty ? nil : candidates[idx]
             do {
                 let run = try engine.start(
                     url: job.url, format: job.format, range: job.range,
-                    originalLanguage: originalLanguage, jobID: job.id)
+                    originalLanguage: originalLanguage, cookieSource: source, jobID: job.id)
                 running[job.id] = run
                 // The state stays `queued`: yt-dlp must first start and query
                 // YouTube, which takes a very visible amount of time.
@@ -398,13 +433,18 @@ final class DownloadManager: ObservableObject {
         guard let engine else { return nil }
 
         let vid = YouTubeLink.videoID(from: urlString)
+        let cookieChain = Self.currentCookieChain()
         let task = Task<MediaMetadata?, Never> {
-            async let metaTask = engine.fetchMetadata(url: urlString)
+            async let metaTask = engine.fetchMetadataWithFallback(url: urlString, sources: cookieChain)
             async let sbTask: Int = {
                 guard let vid else { return 0 }
                 return await MediaMetadata.fetchSponsorBlockCount(videoID: vid)
             }()
-            guard var found = await metaTask else { return nil }
+            guard let resolved = await metaTask else { return nil }
+            if let source = resolved.source {
+                self.workingCookieSource[key] = source
+            }
+            var found = resolved.metadata
             if let vid, !vid.isEmpty {
                 found.hasSponsorBlock = true
                 found.sponsorSegmentsCount = await sbTask
@@ -421,7 +461,15 @@ final class DownloadManager: ObservableObject {
     /// Lists the videos from a playlist, without extracting any of them.
     func fetchPlaylist(urlString: String) async -> Playlist? {
         guard let engine else { return nil }
-        return await engine.fetchPlaylist(url: urlString)
+        let cookieChain = Self.currentCookieChain()
+        guard let resolved = await engine.fetchPlaylistWithFallback(url: urlString, sources: cookieChain) else {
+            return nil
+        }
+        let key = YouTubeLink.videoID(from: urlString) ?? urlString
+        if let source = resolved.source {
+            workingCookieSource[key] = source
+        }
+        return resolved.playlist
     }
 
     // MARK: - Access for HTTP server (Sendable data)
@@ -535,6 +583,8 @@ final class DownloadManager: ObservableObject {
         running[jobID] = nil
         jobs.removeAll { $0.id == jobID }
         autoRetries[jobID] = nil
+        jobCookieCandidates[jobID] = nil
+        jobCookieIndex[jobID] = nil
         savePending()
         pump()
     }
@@ -555,6 +605,16 @@ final class DownloadManager: ObservableObject {
     /// Reacting to a failure: count it, and give the download one silent
     /// second chance.
     private func handleFailure(_ jobID: UUID, message: String) {
+        if CookieBrowser.shouldFallback(forError: message),
+           let candidates = jobCookieCandidates[jobID] {
+            let nextIdx = (jobCookieIndex[jobID] ?? 0) + 1
+            if nextIdx < candidates.count {
+                jobCookieIndex[jobID] = nextIdx
+                _ = retry(jobID, automatic: true, keepCookieProgress: true)
+                return
+            }
+        }
+
         if EngineUpdater.suggestsUpdate(message) { breakageFailures += 1 }
 
         // Downloads fail for reasons that pass on their own — a fragment that
@@ -607,9 +667,13 @@ final class DownloadManager: ObservableObject {
     /// sitting there. Title, channel and thumbnail are kept too; they were
     /// resolved once and have not changed.
     @discardableResult
-    func retry(_ jobID: UUID, automatic: Bool = false) -> UUID? {
+    func retry(_ jobID: UUID, automatic: Bool = false, keepCookieProgress: Bool = false) -> UUID? {
         guard let index = jobs.firstIndex(where: { $0.id == jobID }) else { return nil }
         if !automatic { autoRetries[jobID] = nil }
+        if !keepCookieProgress && !automatic {
+            jobCookieCandidates[jobID] = nil
+            jobCookieIndex[jobID] = nil
+        }
         running[jobID]?.cancel()
         running[jobID] = nil
 
@@ -682,6 +746,14 @@ final class DownloadManager: ObservableObject {
                         }
                     }
                     if let job = self.jobs.first(where: { $0.id == jobID }), job.state == .completed {
+                        let key = YouTubeLink.videoID(from: job.url) ?? job.url
+                        if let candidates = self.jobCookieCandidates[jobID],
+                           let idx = self.jobCookieIndex[jobID],
+                           candidates.indices.contains(idx) {
+                            self.workingCookieSource[key] = candidates[idx]
+                        }
+                        self.jobCookieCandidates[jobID] = nil
+                        self.jobCookieIndex[jobID] = nil
                         self.breakageFailures = 0
                         if let url { self.library.add(job: job, fileURL: url) }
                         Notifier.shared.downloadFinished(title: job.displayTitle, fileURL: url)

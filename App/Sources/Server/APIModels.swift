@@ -307,6 +307,19 @@ struct PlaylistDownloadRequestDTO: Codable, Sendable {
     }
 }
 
+struct BrowserPermissionDTO: Codable, Sendable {
+    let id: String
+    let label: String
+    let status: String
+    let detail: String
+    let verified: Bool
+    let cookieCount: Int?
+}
+
+struct CookieVerifyRequestDTO: Codable, Sendable {
+    let browser: String
+}
+
 struct SettingsDTO: Codable, Sendable {
     let defaultKind: String
     let defaultVideoQuality: Int
@@ -329,6 +342,8 @@ struct SettingsDTO: Codable, Sendable {
     let hasCookieFile: Bool
     let cookieBrowser: String?
     let installedBrowsers: [String]
+    let browserPermissions: [BrowserPermissionDTO]
+    let signedByDeveloperID: Bool
 }
 
 struct SettingsUpdateDTO: Codable, Sendable {

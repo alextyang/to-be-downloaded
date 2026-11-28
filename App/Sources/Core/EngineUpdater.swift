@@ -342,6 +342,7 @@ final class EngineUpdater: ObservableObject {
         // URLSession doesn't apply quarantine, but a security profile or
         // antivirus might: remove it as a precaution.
         BinaryLocator.stripQuarantine(at: downloaded)
+        await resignWithDeveloperIDIfPossible(at: downloaded)
 
         let probe = try await ProcessRunner.run(executable: downloaded, arguments: ["--version"])
         let version = probe.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -361,6 +362,58 @@ final class EngineUpdater: ObservableObject {
         try? fm.setAttributes([.posixPermissions: NSNumber(value: 0o755)],
                               ofItemAtPath: destination.path)
         return version
+    }
+
+    /// Re-signs a freshly downloaded `yt-dlp` binary with our Developer ID certificate
+    /// and pinned identifier (`com.byelior.tbd.yt-dlp`) when the signing identity is
+    /// unlocked in a keychain on this Mac, so Keychain/cookie grants persist across updates.
+    private static func resignWithDeveloperIDIfPossible(at url: URL) async {
+        let entitlements = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ytdlp-entitlements-\(UUID().uuidString).plist")
+        let plist = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+            <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+            <true/>
+            <key>com.apple.security.cs.disable-library-validation</key>
+            <true/>
+        </dict>
+        </plist>
+        """
+        guard let data = plist.data(using: .utf8),
+              (try? data.write(to: entitlements, options: .atomic)) != nil else { return }
+        defer { try? FileManager.default.removeItem(at: entitlements) }
+
+        let result = try? await ProcessRunner.run(
+            executable: URL(fileURLWithPath: "/usr/bin/codesign"),
+            arguments: [
+                "--force",
+                "--options", "runtime",
+                "--timestamp",
+                "--identifier", "com.byelior.tbd.yt-dlp",
+                "--entitlements", entitlements.path,
+                "--sign", AppConfig.signingIdentity,
+                url.path,
+            ],
+            timeout: 30
+        )
+        if result?.exitCode != 0 {
+            _ = try? await ProcessRunner.run(
+                executable: URL(fileURLWithPath: "/usr/bin/codesign"),
+                arguments: [
+                    "--force",
+                    "--options", "runtime",
+                    "--timestamp=none",
+                    "--identifier", "com.byelior.tbd.yt-dlp",
+                    "--entitlements", entitlements.path,
+                    "--sign", AppConfig.signingIdentity,
+                    url.path,
+                ],
+                timeout: 30
+            )
+        }
     }
 
     // MARK: - Version comparison

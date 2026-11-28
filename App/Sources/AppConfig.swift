@@ -41,6 +41,10 @@ enum AppConfig {
         return args.contains("--headless") || args.contains("--port")
     }
 
+    /// Developer ID identity & team used so macOS TCC and Keychain permissions persist across updates.
+    static let signingTeam = "76JE9YNX29"
+    static let signingIdentity = "Developer ID Application: Alexander Yang (76JE9YNX29)"
+
     /// Names of binaries embedded in Resources/bin.
     static let ytDlpBinaryName = "yt-dlp"
     static let ffmpegBinaryName = "ffmpeg"

@@ -149,8 +149,23 @@ final class DownloadEngine: @unchecked Sendable {
     ///
     /// `originalLanguage`: the video's own language, from its metadata, for
     /// the "Original language" subtitle choice. `nil` when not known yet.
+    static func replacingCookieArguments(in args: [String], with source: CookieSource) -> [String] {
+        var cleaned: [String] = []
+        var i = 0
+        while i < args.count {
+            if args[i] == "--cookies" || args[i] == "--cookies-from-browser" {
+                i += 2
+                continue
+            }
+            cleaned.append(args[i])
+            i += 1
+        }
+        return cleaned + source.arguments
+    }
+
     func start(url: String, format: DownloadFormat, range: ClipRange? = nil,
-               originalLanguage: String? = nil, jobID: UUID) throws -> Running {
+               originalLanguage: String? = nil, cookieSource: CookieSource? = nil,
+               jobID: UUID) throws -> Running {
         try FileManager.default.createDirectory(
             at: config.outputDirectory, withIntermediateDirectories: true)
 
@@ -163,6 +178,10 @@ final class DownloadEngine: @unchecked Sendable {
 
         var jobConfig = config
         jobConfig.originalLanguage = originalLanguage
+        if let cookieSource {
+            jobConfig.commonArguments = Self.replacingCookieArguments(
+                in: config.commonArguments, with: cookieSource)
+        }
 
         let process = Process()
         process.executableURL = config.ytDlp
@@ -171,7 +190,7 @@ final class DownloadEngine: @unchecked Sendable {
             resultFile: resultFile, workDir: workDir)
 
         process.environment = trustEnvironment()
-        let usesBrowserCookies = config.commonArguments.contains("--cookies-from-browser")
+        let usesBrowserCookies = jobConfig.commonArguments.contains("--cookies-from-browser")
 
         let outPipe = Pipe()
         let errPipe = Pipe()
@@ -258,44 +277,76 @@ final class DownloadEngine: @unchecked Sendable {
     /// Uses `--dump-single-json --skip-download` via the same
     /// curl_cffi backend (`--impersonate chrome`) as the download.
     func fetchMetadata(url: String) async -> MediaMetadata? {
+        await fetchMetadataWithFallback(url: url, sources: [])?.metadata
+    }
+
+    func fetchMetadataWithFallback(
+        url: String, sources: [CookieSource]
+    ) async -> (metadata: MediaMetadata, source: CookieSource?)? {
         let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
-        let args = config.commonArguments + [
-            "--impersonate", "chrome",
-            "--no-playlist",
-            "--skip-download",
-            "--no-warnings",
-            "--dump-single-json",
-            "--", trimmed,
-        ]
-
-        guard let result = try? await ProcessRunner.run(
-            executable: config.ytDlp, arguments: args, environment: trustEnvironment()
-        ), result.exitCode == 0 else { return nil }
-
-        return MediaMetadata.decode(from: Data(result.stdout.utf8))
+        let attempts: [CookieSource?] = sources.isEmpty ? [nil] : sources.map { Optional($0) }
+        for source in attempts {
+            let common = source.map { Self.replacingCookieArguments(in: config.commonArguments, with: $0) }
+                ?? config.commonArguments
+            let args = common + [
+                "--impersonate", "chrome",
+                "--no-playlist",
+                "--skip-download",
+                "--no-warnings",
+                "--dump-single-json",
+                "--", trimmed,
+            ]
+            guard let result = try? await ProcessRunner.run(
+                executable: config.ytDlp, arguments: args, environment: trustEnvironment()
+            ) else { continue }
+            if result.exitCode == 0,
+               let decoded = MediaMetadata.decode(from: Data(result.stdout.utf8)) {
+                return (decoded, source)
+            }
+            if !result.stderr.isEmpty && !CookieBrowser.shouldFallback(forError: result.stderr) {
+                return nil
+            }
+        }
+        return nil
     }
 
     /// Lists videos from a playlist, without extracting any of them.
     func fetchPlaylist(url: String) async -> Playlist? {
+        await fetchPlaylistWithFallback(url: url, sources: [])?.playlist
+    }
+
+    func fetchPlaylistWithFallback(
+        url: String, sources: [CookieSource]
+    ) async -> (playlist: Playlist, source: CookieSource?)? {
         let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
-        let args = config.commonArguments + [
-            "--impersonate", "chrome",
-            "--flat-playlist",
-            "--skip-download",
-            "--no-warnings",
-            "--dump-single-json",
-            "--", trimmed,
-        ]
-
-        guard let result = try? await ProcessRunner.run(
-            executable: config.ytDlp, arguments: args, environment: trustEnvironment()
-        ), result.exitCode == 0 else { return nil }
-
-        return Playlist.decode(from: Data(result.stdout.utf8))
+        let attempts: [CookieSource?] = sources.isEmpty ? [nil] : sources.map { Optional($0) }
+        for source in attempts {
+            let common = source.map { Self.replacingCookieArguments(in: config.commonArguments, with: $0) }
+                ?? config.commonArguments
+            let args = common + [
+                "--impersonate", "chrome",
+                "--flat-playlist",
+                "--skip-download",
+                "--no-warnings",
+                "--dump-single-json",
+                "--", trimmed,
+            ]
+            guard let result = try? await ProcessRunner.run(
+                executable: config.ytDlp, arguments: args, environment: trustEnvironment()
+            ) else { continue }
+            if result.exitCode == 0,
+               let decoded = Playlist.decode(from: Data(result.stdout.utf8)) {
+                return (decoded, source)
+            }
+            if !result.stderr.isEmpty && !CookieBrowser.shouldFallback(forError: result.stderr) {
+                return nil
+            }
+        }
+        return nil
     }
 
     /// Inherited environment + combined CA bundle for SSL validation behind

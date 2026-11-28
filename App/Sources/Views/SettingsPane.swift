@@ -19,10 +19,8 @@ struct SettingsPane: View {
     @State private var pendingKeychainBrowser: CookieBrowser?
     /// Re-checked when the window comes back: the person may have just
     /// granted Full Disk Access in System Settings.
-    ///
-    /// Only ever tested once Safari is the chosen browser: TBD does not touch
-    /// Safari's folder for anyone who did not ask for it.
     @State private var safariReadable = false
+    @State private var browserStates: [CookieBrowser: CookieBrowser.VerificationState] = [:]
 
     var body: some View {
         ScrollView {
@@ -134,9 +132,8 @@ struct SettingsPane: View {
 
                 section("Browser Cookies") {
                     row("Use cookies from",
-                        detail: "For age-restricted or members-only media that requires a signed-in session. "
-                              + "Off by default. Use a secondary account where possible: "
-                              + "yt-dlp can invalidate a browser session.",
+                        detail: "Preferred browser tried first for signed-in or age-restricted media. "
+                              + "Automatically falls back to other verified browsers below if needed.",
                         wraps: true) {
                         Picker("", selection: cookieBrowserBinding) {
                             Text("Off").tag(CookieBrowser?.none)
@@ -147,39 +144,24 @@ struct SettingsPane: View {
                         .labelsHidden()
                         .fixedSize()
                     }
-                    if settings.cookieBrowser == .safari {
+                    ForEach(installedBrowsers) { browser in
                         divider
-                        row("Full Disk Access",
-                            detail: safariReadable
-                                ? "TBD can read Safari's cookies."
-                                : "Safari keeps its cookies in a folder macOS protects. "
-                                  + "Allow TBD in System Settings > Privacy & Security > "
-                                  + "Full Disk Access, then come back here.",
-                            wraps: true) {
-                            if !safariReadable {
-                                Button("Open System Settings") {
-                                    NSWorkspace.shared.open(CookieBrowser.fullDiskAccessSettings)
-                                }
-                                .buttonStyle(.push)
-                            }
-                        }
-                    } else if let browser = settings.cookieBrowser,
-                              let item = browser.keychainItem {
-                        divider
-                        row("Keychain",
-                            detail: "The first time, macOS asks for your login password "
-                                  + "so that “yt-dlp” can read “\(item)”. yt-dlp is the "
-                                  + "tool TBD downloads with. Choose Always Allow.",
-                            wraps: true) {
-                            EmptyView()
-                        }
+                        browserPermissionRow(for: browser)
+                    }
+                    divider
+                    row("Permission signature",
+                        detail: CodeSignature.isSignedByUs()
+                            ? "Signed by Developer ID (\(AppConfig.signingTeam)) · macOS permissions persist across updates"
+                            : "Ad-hoc signature · macOS permissions may reset on update",
+                        wraps: true) {
+                        EmptyView()
                     }
                 }
                 .onReceive(NotificationCenter.default.publisher(
                     for: NSApplication.didBecomeActiveNotification)) { _ in
-                    refreshSafariAccess()
+                    refreshBrowserStates()
                 }
-                .onAppear(perform: refreshSafariAccess)
+                .onAppear(perform: refreshBrowserStates)
                 .alert(
                     "macOS will ask for your password",
                     isPresented: Binding(
@@ -700,12 +682,45 @@ struct SettingsPane: View {
         return list
     }
 
-    /// A keychain browser goes through the alert first; the others apply.
+    @ViewBuilder
+    private func browserPermissionRow(for browser: CookieBrowser) -> some View {
+        let state = state(for: browser)
+        let title = settings.cookieBrowser == browser ? "\(browser.label) · Preferred" : browser.label
+        row(title, detail: state.detail(for: browser), wraps: true) {
+            HStack(spacing: Theme.Space.s8) {
+                if browser == .safari && !safariReadable {
+                    Button("Open System Settings") {
+                        NSWorkspace.shared.open(CookieBrowser.fullDiskAccessSettings)
+                    }
+                    .buttonStyle(.push)
+                }
+                if state == .verifying {
+                    ProgressView().controlSize(.small)
+                }
+                Button(state.isVerified ? "Verify Again" : "Verify") {
+                    verifyBrowser(browser)
+                }
+                .buttonStyle(.push)
+                .disabled(state == .verifying)
+            }
+        }
+    }
+
+    private func state(for browser: CookieBrowser) -> CookieBrowser.VerificationState {
+        browserStates[browser] ?? CookieBrowser.passiveState(
+            for: browser,
+            verifiedBrowsers: settings.verifiedCookieBrowsers,
+            verifiedCounts: settings.verifiedCookieCounts,
+            canReadSafari: safariReadable
+        )
+    }
+
+    /// A keychain browser goes through the alert first unless already verified; others apply immediately.
     private var cookieBrowserBinding: Binding<CookieBrowser?> {
         Binding(
             get: { settings.cookieBrowser },
             set: { choice in
-                if let choice, choice.usesKeychain {
+                if let choice, choice.usesKeychain, !settings.verifiedCookieBrowsers.contains(choice) {
                     pendingKeychainBrowser = choice
                 } else {
                     applyCookieBrowser(choice)
@@ -716,15 +731,50 @@ struct SettingsPane: View {
     private func applyCookieBrowser(_ browser: CookieBrowser?) {
         pendingKeychainBrowser = nil
         settings.cookieBrowser = browser
-        refreshSafariAccess()
+        refreshBrowserStates()
         // The engine carries the arguments: rebuild it so the next download
         // and the next preview use the new choice.
         manager.reconfigure()
     }
 
-    private func refreshSafariAccess() {
-        guard settings.cookieBrowser == .safari else { return }
+    private func refreshBrowserStates() {
         safariReadable = CookieBrowser.canReadSafariCookies()
+        for browser in installedBrowsers {
+            if browserStates[browser] == .verifying { continue }
+            if case .failed = browserStates[browser], browser != .safari || !safariReadable {
+                continue
+            }
+            browserStates[browser] = CookieBrowser.passiveState(
+                for: browser,
+                verifiedBrowsers: settings.verifiedCookieBrowsers,
+                verifiedCounts: settings.verifiedCookieCounts,
+                canReadSafari: safariReadable
+            )
+        }
+    }
+
+    private func verifyBrowser(_ browser: CookieBrowser) {
+        safariReadable = CookieBrowser.canReadSafariCookies()
+        browserStates[browser] = .verifying
+        Task {
+            guard let ytDlp = try? BinaryLocator.effectiveYtDlp() else {
+                await MainActor.run {
+                    browserStates[browser] = .failed("yt-dlp executable is missing.")
+                }
+                return
+            }
+            let result = await CookieBrowser.verify(browser: browser, ytDlp: ytDlp)
+            await MainActor.run {
+                safariReadable = CookieBrowser.canReadSafariCookies()
+                browserStates[browser] = result
+                if case .verified(let count) = result {
+                    settings.recordBrowserVerified(browser, cookieCount: count)
+                } else {
+                    settings.clearBrowserVerification(browser)
+                }
+                manager.reconfigure()
+            }
+        }
     }
 
     private func reportProblem() {

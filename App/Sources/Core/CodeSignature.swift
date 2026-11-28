@@ -83,4 +83,9 @@ enum CodeSignature {
                 : SignatureError.invalid(detail)
         }
     }
+
+    /// True when the bundle or binary at `url` is validly signed by our Developer ID team.
+    static func isSignedByUs(at url: URL = Bundle.main.bundleURL) -> Bool {
+        (try? verifyDeveloperID(at: url, teamIdentifier: AppConfig.signingTeam)) != nil
+    }
 }

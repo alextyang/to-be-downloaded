@@ -74,6 +74,8 @@ final class AppSettings: ObservableObject {
         static let playbackWarnings = "playbackWarningsDismissed"
         static let videoCodecPolicy = "videoCodecPolicy"
         static let useCookieFile = "useCookieFile"
+        static let verifiedCookieBrowsers = "verifiedCookieBrowsers"
+        static let verifiedCookieCounts = "verifiedCookieCounts"
         static let customSubtitleLanguage = "customSubtitleLanguage"
     }
 
@@ -232,6 +234,25 @@ final class AppSettings: ObservableObject {
     }
     @Published var useCookieFile: Bool {
         didSet { store.set(useCookieFile, forKey: Key.useCookieFile) }
+    }
+    @Published var verifiedCookieBrowsers: Set<CookieBrowser> {
+        didSet { store.set(verifiedCookieBrowsers.map(\.rawValue).sorted(), forKey: Key.verifiedCookieBrowsers) }
+    }
+    @Published var verifiedCookieCounts: [CookieBrowser: Int] {
+        didSet {
+            let raw = Dictionary(uniqueKeysWithValues: verifiedCookieCounts.map { ($0.key.rawValue, $0.value) })
+            store.set(raw, forKey: Key.verifiedCookieCounts)
+        }
+    }
+
+    func recordBrowserVerified(_ browser: CookieBrowser, cookieCount: Int) {
+        verifiedCookieBrowsers.insert(browser)
+        verifiedCookieCounts[browser] = cookieCount
+    }
+
+    func clearBrowserVerification(_ browser: CookieBrowser) {
+        verifiedCookieBrowsers.remove(browser)
+        verifiedCookieCounts.removeValue(forKey: browser)
     }
     @Published var customSubtitleLanguage: String {
         didSet { store.set(customSubtitleLanguage, forKey: Key.customSubtitleLanguage) }
@@ -392,6 +413,15 @@ final class AppSettings: ObservableObject {
         videoCodecPolicy = VideoCodecPolicy(
             rawValue: store.string(forKey: Key.videoCodecPolicy) ?? "") ?? .compatible
         useCookieFile = store.object(forKey: Key.useCookieFile) as? Bool ?? false
+        verifiedCookieBrowsers = Set(
+            (store.stringArray(forKey: Key.verifiedCookieBrowsers) ?? []).compactMap(CookieBrowser.init(rawValue:))
+        )
+        let rawCounts = store.dictionary(forKey: Key.verifiedCookieCounts) as? [String: Int] ?? [:]
+        verifiedCookieCounts = Dictionary(
+            uniqueKeysWithValues: rawCounts.compactMap { key, count in
+                CookieBrowser(rawValue: key).map { ($0, count) }
+            }
+        )
         customSubtitleLanguage = store.string(forKey: Key.customSubtitleLanguage) ?? ""
         shortcutKeyCode = store.object(forKey: Key.shortcutKeyCode) as? Int
             ?? GlobalShortcut.defaultKeyCode
