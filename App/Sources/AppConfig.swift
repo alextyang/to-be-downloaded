@@ -44,21 +44,26 @@ enum AppConfig {
     /// regardless of which thread requests it.
     static let supportDirectory: URL = {
         let fm = FileManager.default
-        let base = (try? fm.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                appropriateFor: nil, create: true))
-            ?? fm.homeDirectoryForCurrentUser
-                .appendingPathComponent("Library/Application Support", isDirectory: true)
-        let directory = base.appendingPathComponent(shortName, isDirectory: true)
-
-        // The app was called "Downloader" before it had a real name.
-        // Reuse the folder as-is rather than start from scratch: otherwise the
-        // library, thumbnails, and already-downloaded yt-dlp would be
-        // abandoned in place. Remove when no installations still use it.
-        let legacy = base.appendingPathComponent("Downloader", isDirectory: true)
-        if !fm.fileExists(atPath: directory.path), fm.fileExists(atPath: legacy.path) {
-            try? fm.moveItem(at: legacy, to: directory)
+        if let override = ProcessInfo.processInfo.environment["TBD_STATE_DIR"], !override.isEmpty {
+            let dir = URL(fileURLWithPath: override, isDirectory: true)
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            return dir
         }
+        let directory = fm.homeDirectoryForCurrentUser
+            .appendingPathComponent("Runtime/to-be-downloaded/state", isDirectory: true)
+        try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }()
 
+    static let cacheDirectory: URL = {
+        let fm = FileManager.default
+        if let override = ProcessInfo.processInfo.environment["TBD_CACHE_DIR"], !override.isEmpty {
+            let dir = URL(fileURLWithPath: override, isDirectory: true)
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            return dir
+        }
+        let directory = fm.homeDirectoryForCurrentUser
+            .appendingPathComponent("Runtime/to-be-downloaded/cache", isDirectory: true)
         try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory
     }()
@@ -133,7 +138,7 @@ enum AppConfig {
     // MARK: - App Updates
 
     /// GitHub repository whose releases serve as the update channel.
-    static let updateRepository = "eliorpom-cmd/to-be-downloaded"
+    static let updateRepository = "alextyang/to-be-downloaded"
 
     /// Ed25519 public keys (base64) that authenticate update archives. A valid
     /// signature for **any one** of them is sufficient.

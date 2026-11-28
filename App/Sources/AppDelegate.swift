@@ -8,24 +8,57 @@ extension Notification.Name {
     static let externalDownloadRequest = Notification.Name("externalDownloadRequest")
 }
 
-/// Receiving links from outside the window.
-///
-/// Goes through an application delegate rather than `.onOpenURL`: the latter
-/// is only delivered to a displayed scene, whereas the app can run fine with
-/// no window open, reduced to its menu bar icon.
+/// Headless background controller: runs the HTTP server and download engine
+/// without opening windows or showing a menu bar item.
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private let services = ServiceProvider()
+    private var library: LibraryStore?
+    private var manager: DownloadManager?
+    private var server: ServerController?
+    private var updater: EngineUpdater?
+    private var ffmpeg: FFmpegInstaller?
+    private var updateTask: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Belt to the removed "New Window" menu item: macOS can still merge
-        // windows into tabs on its own (the ⌘N-free path — window menu, or a
-        // system preference set to "always"). One window, one queue, no tab bar.
+        NSApp.setActivationPolicy(.accessory)
         NSWindow.allowsAutomaticWindowTabbing = false
         NSApp.servicesProvider = services
-        // Without this, the entry won't appear in the Services menu until
-        // the session is restarted.
         NSUpdateDynamicServices()
+
+        BinaryLocator.bootstrapExistingFFmpegIfNeeded()
+
+        let store = LibraryStore()
+        let downloads = DownloadManager(library: store)
+        let httpServer = ServerController(downloads: downloads)
+        let engineUpdater = EngineUpdater()
+        let ffmpegInstaller = FFmpegInstaller()
+
+        self.library = store
+        self.manager = downloads
+        self.server = httpServer
+        self.updater = engineUpdater
+        self.ffmpeg = ffmpegInstaller
+
+        httpServer.start()
+        store.pruneMissingFiles()
+        downloads.loadResumable()
+
+        updateTask = Task {
+            await engineUpdater.checkForUpdate(userInitiated: false)
+            await ffmpegInstaller.checkForUpdate(userInitiated: false)
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 3_600 * 1_000_000_000)
+                if Task.isCancelled { break }
+                await engineUpdater.checkForUpdate(userInitiated: false)
+                await ffmpegInstaller.checkForUpdate(userInitiated: false)
+            }
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        updateTask?.cancel()
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -33,7 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// `tbd://download?url=<encoded link>`
-    static func handle(_ url: URL) {
+    nonisolated static func handle(_ url: URL) {
         guard url.scheme?.lowercased() == AppConfig.urlScheme,
               let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let link = components.queryItems?.first(where: { $0.name == "url" })?.value,
@@ -42,7 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         post(link)
     }
 
-    static func post(_ link: String) {
+    nonisolated static func post(_ link: String) {
         NotificationCenter.default.post(
             name: .externalDownloadRequest, object: nil, userInfo: ["url": link])
     }
@@ -50,10 +83,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 /// "Download with …" entry in the Services menu, available as soon as a
 /// YouTube link is selected in any app.
-///
-/// This complements the share extension: a service is provided by
-/// the app itself, so it works no matter what, whereas an extension
-/// is a separate bundle that the system might refuse to load.
 final class ServiceProvider: NSObject {
     @objc func downloadYouTubeLink(
         _ pasteboard: NSPasteboard,

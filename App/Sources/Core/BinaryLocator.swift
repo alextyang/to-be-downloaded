@@ -99,11 +99,34 @@ enum BinaryLocator {
             && fm.isExecutableFile(atPath: managedFFprobe.path)
     }
 
+    /// Link an existing system/Homebrew ffmpeg + ffprobe into managedDirectory if needed.
+    static func bootstrapExistingFFmpegIfNeeded() {
+        guard !hasManagedFFmpeg else { return }
+        let candidates = [
+            "/opt/homebrew/bin/ffmpeg",
+            "/usr/local/bin/ffmpeg",
+            "/opt/local/bin/ffmpeg",
+            "/usr/bin/ffmpeg",
+        ].map { URL(fileURLWithPath: $0) }
+        let fm = FileManager.default
+        guard let ffmpeg = candidates.first(where: { url in
+            let probe = url.deletingLastPathComponent().appendingPathComponent("ffprobe")
+            return fm.isExecutableFile(atPath: url.path) && fm.isExecutableFile(atPath: probe.path)
+        }) else { return }
+        let ffprobe = ffmpeg.deletingLastPathComponent().appendingPathComponent("ffprobe")
+        try? fm.createDirectory(at: managedDirectory, withIntermediateDirectories: true)
+        for (link, target) in [(managedFFmpeg, ffmpeg), (managedFFprobe, ffprobe)] {
+            try? fm.removeItem(at: link)
+            try? fm.createSymbolicLink(at: link, withDestinationURL: target)
+        }
+    }
+
     /// FFmpeg actually executed. Unlike yt-dlp, there is NO bootstrap in the
     /// bundle: the build we put there was not redistributable (see
     /// `FFmpegInstaller`). Until it is installed, the app says so and offers to
     /// download it.
     static func effectiveFFmpeg() throws -> URL {
+        bootstrapExistingFFmpegIfNeeded()
         guard hasManagedFFmpeg else {
             throw BinaryError.notInstalled(AppConfig.ffmpegBinaryName)
         }

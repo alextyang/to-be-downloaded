@@ -142,7 +142,7 @@ final class DownloadManager: ObservableObject {
     /// bundled QuickJS cheap: the solved player is kept, so its few seconds
     /// are paid once per YouTube player version, not once per video.
     static func commonArguments() -> [String] {
-        let cache = AppConfig.supportDirectory.appendingPathComponent("cache", isDirectory: true)
+        let cache = AppConfig.cacheDirectory.appendingPathComponent("yt-dlp", isDirectory: true)
         return BinaryLocator.jsRuntimeArguments()
             + ["--cache-dir", cache.path]
             + CookieBrowser.arguments(for: AppSettings.shared.cookieBrowser)

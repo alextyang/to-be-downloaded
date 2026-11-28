@@ -37,13 +37,18 @@ final class ServerController: ObservableObject {
     func start() {
         guard server == nil else { return }
         lastError = nil
-        port = AppSettings.shared.port
+        port = AppSettings.runtimePortOverride() ?? AppSettings.shared.port
 
-        let server = HTTPServer(address: .inet(port: port))
+        let server: HTTPServer
+        do {
+            server = try HTTPServer(address: .inet(ip4: "127.0.0.1", port: port))
+        } catch {
+            lastError = "Could not create loopback address for 127.0.0.1:\(port): \(error.localizedDescription)"
+            return
+        }
         self.server = server
 
-        let ip = NetworkInfo.localIPAddress() ?? "127.0.0.1"
-        url = "http://\(ip):\(port)"
+        url = "http://127.0.0.1:\(port)"
         isRunning = true
 
         // Pre-rendered PNG icon (PWA / apple-touch-icon), generated outside of

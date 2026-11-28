@@ -102,6 +102,19 @@ final class AppSettings: ObservableObject {
     /// SwiftUI window is forced to light or dark, passing `nil` does NOT
     /// take it back to system settings — it stays frozen.
     /// `NSApp.appearance = nil` does.
+    nonisolated static func runtimePortOverride() -> UInt16? {
+        if let envPort = ProcessInfo.processInfo.environment["PORT"],
+           let p = UInt16(envPort), p > 0 {
+            return p
+        }
+        let args = CommandLine.arguments
+        if let idx = args.firstIndex(of: "--port"), idx + 1 < args.count,
+           let p = UInt16(args[idx + 1]), p > 0 {
+            return p
+        }
+        return nil
+    }
+
     static func applyAppearance(_ preference: AppearancePreference) {
         let appearance: NSAppearance?
         switch preference {
@@ -329,13 +342,13 @@ final class AppSettings: ObservableObject {
         defaultAudioBitrate = AudioBitrate(rawValue: store.object(forKey: Key.audioBitrate) as? Int ?? 192) ?? .k192
 
         let storedPort = store.object(forKey: Key.port) as? Int
-        port = UInt16(storedPort ?? Int(AppConfig.defaultPort))
+        port = Self.runtimePortOverride() ?? UInt16(storedPort ?? Int(AppConfig.defaultPort))
 
         appearance = AppearancePreference(rawValue: store.string(forKey: Key.appearance) ?? "") ?? .system
 
         updateChannel = UpdateChannel(rawValue: store.string(forKey: Key.updateChannel) ?? "") ?? .stable
         autoUpdateEngine = store.object(forKey: Key.autoUpdateEngine) as? Bool ?? true
-        autoUpdateApp = store.object(forKey: Key.autoUpdateApp) as? Bool ?? true
+        autoUpdateApp = store.object(forKey: Key.autoUpdateApp) as? Bool ?? false
 
         audioFormat = AudioFormat(rawValue: store.string(forKey: Key.audioFormat) ?? "") ?? .m4a
         embedSubtitles = store.object(forKey: Key.subtitles) as? Bool ?? false
@@ -357,18 +370,10 @@ final class AppSettings: ObservableObject {
         if let stored = store.object(forKey: Key.onboarded) as? Bool {
             onboarded = stored
         } else {
-            // Decided ONCE, on the first launch that has this key, and written
-            // down immediately. The evidence of a previous install is made of
-            // things the app writes on its own — update timestamps above all —
-            // and 1.1's own first launch writes them within seconds. Left to
-            // be re-derived, the second launch would mistake this version's
-            // own traces for a previous version's and skip setup for someone
-            // who had quit halfway through it.
-            let upgrading = Self.looksLikeExistingInstall
-            onboarded = upgrading
-            store.set(upgrading, forKey: Key.onboarded)
+            onboarded = true
+            store.set(true, forKey: Key.onboarded)
         }
-        remoteControl = store.object(forKey: Key.remoteControl) as? Bool ?? false
+        remoteControl = store.object(forKey: Key.remoteControl) as? Bool ?? true
         globalShortcut = store.object(forKey: Key.globalShortcut) as? Bool ?? false
         cookieBrowser = CookieBrowser(rawValue: store.string(forKey: Key.cookieBrowser) ?? "")
         shortcutKeyCode = store.object(forKey: Key.shortcutKeyCode) as? Int

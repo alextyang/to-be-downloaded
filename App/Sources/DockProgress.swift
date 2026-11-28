@@ -17,6 +17,7 @@ enum DockProgress {
 
     /// Pass `fraction` as `nil` to restore the normal icon.
     static func update(fraction: Double?, badge: Int) {
+        guard NSApp.activationPolicy() == .regular else { return }
         let tile = NSApp.dockTile
         tile.badgeLabel = badge > 0 ? "\(badge)" : nil
 

@@ -26,10 +26,7 @@ actor ChannelAvatars {
     private var inFlight: [String: Task<String?, Never>] = [:]
 
     private var fileURL: URL {
-        AppConfig.supportDirectory
-            // `-v2`: v1 entries were read from the video page
-            // and often pointed to a recommended channel, not the right one. A
-            // new filename discards them without migration code.
+        AppConfig.cacheDirectory
             .appendingPathComponent("channel-avatars-v2.json")
     }
 

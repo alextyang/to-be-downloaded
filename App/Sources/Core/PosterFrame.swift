@@ -12,7 +12,7 @@ import AppKit
 enum PosterFrame {
 
     private static var directory: URL {
-        AppConfig.supportDirectory
+        AppConfig.cacheDirectory
             .appendingPathComponent("thumbnails", isDirectory: true)
     }
 

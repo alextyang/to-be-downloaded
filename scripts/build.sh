@@ -28,8 +28,8 @@ APP_NAME="TBD"
 # acronym is spelled out — this is what someone opening the DMG sees.
 VOLUME_NAME="TBD - To Be Downloaded"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-DERIVED="$ROOT/build/ReleaseDerivedData"
-DIST="$ROOT/dist"
+DERIVED="${TBD_DERIVED_DATA:-$HOME/Runtime/to-be-downloaded/cache/ReleaseDerivedData}"
+DIST="${TBD_DIST_DIR:-$HOME/Runtime/to-be-downloaded/tmp/dist}"
 NOTARY_PROFILE="${TBD_NOTARY_PROFILE:-tbd-notary}"
 
 cd "$ROOT"
@@ -74,6 +74,7 @@ echo "▶ Release build…"
 xcodebuild -project "$APP_NAME.xcodeproj" -scheme "$APP_NAME" \
   -configuration Release -derivedDataPath "$DERIVED" \
   CODE_SIGNING_ALLOWED=NO build >/dev/null
+rm -rf "$ROOT/$APP_NAME.xcodeproj"
 
 APP_SRC="$DERIVED/Build/Products/Release/$APP_NAME.app"
 [ -d "$APP_SRC" ] || { echo "❌ App not found: $APP_SRC"; exit 1; }
@@ -192,29 +193,25 @@ if [ "$SIGN_MODE" = "developer-id" ] && [ "${TBD_SKIP_NOTARIZE:-}" != "1" ]; the
   fi
 fi
 
-echo "▶ Creating the DMG…"
-STAGING="$(mktemp -d)"
-cp -R "$APP" "$STAGING/"
-ln -s /Applications "$STAGING/Applications"
-DMG="$DIST/$APP_NAME.dmg"
-rm -f "$DMG"
-hdiutil create -volname "$VOLUME_NAME" -srcfolder "$STAGING" -ov -format UDZO "$DMG" >/dev/null
-rm -rf "$STAGING"
+DMG=""
+if [ "${TBD_SKIP_DMG:-}" != "1" ]; then
+  echo "▶ Creating the DMG…"
+  STAGING="$(mktemp -d)"
+  cp -R "$APP" "$STAGING/"
+  ln -s /Applications "$STAGING/Applications"
+  DMG="$DIST/$APP_NAME.dmg"
+  rm -f "$DMG"
+  hdiutil create -volname "$VOLUME_NAME" -srcfolder "$STAGING" -ov -format UDZO "$DMG" >/dev/null
+  rm -rf "$STAGING"
 
-# The disk image gets signed too, and not only notarized. Stapling a ticket to
-# an unsigned image leaves `spctl -a -t open --context context:primary-signature`
-# answering "no usable signature", which is not what you want to discover from
-# someone else's screenshot. Signing it first is what Apple documents.
-if [ "$SIGN_MODE" = "developer-id" ]; then
-  codesign --force --sign "$IDENTITY" --timestamp "$DMG"
-fi
+  if [ "$SIGN_MODE" = "developer-id" ]; then
+    codesign --force --sign "$IDENTITY" --timestamp "$DMG"
+  fi
 
-# The DMG is notarized and stapled separately from the app it carries. The two
-# tickets are not the same thing: without this one, the disk image itself is
-# what Gatekeeper refuses, before anyone gets to the app inside it.
-if [ "$NOTARIZED" = "yes" ]; then
-  echo "▶ Notarizing the DMG…"
-  notarize "$DMG" dmg
+  if [ "$NOTARIZED" = "yes" ]; then
+    echo "▶ Notarizing the DMG…"
+    notarize "$DMG" dmg
+  fi
 fi
 
 echo ""

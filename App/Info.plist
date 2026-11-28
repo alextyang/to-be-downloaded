@@ -38,6 +38,8 @@
 	<true/>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
+	<key>LSUIElement</key>
+	<true/>
 	<!-- Target for links sent by the share extension. -->
 	<key>CFBundleURLTypes</key>
 	<array>

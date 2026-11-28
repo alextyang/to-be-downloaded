@@ -334,7 +334,7 @@ final class FFmpegInstaller: ObservableObject {
     // MARK: - Download
 
     private static var workDirectory: URL {
-        AppConfig.supportDirectory.appendingPathComponent("ffmpeg-install", isDirectory: true)
+        AppConfig.cacheDirectory.appendingPathComponent("ffmpeg-install", isDirectory: true)
     }
 
     private static func cleanUpWorkDirectory() {
