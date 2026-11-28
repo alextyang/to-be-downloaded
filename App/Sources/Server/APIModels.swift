@@ -184,7 +184,7 @@ struct JobDTO: Codable, Sendable {
         fileName = job.fileName
         fileSize = job.fileSize
         error = job.errorMessage
-        canFetch = job.state == .completed && job.fileURL != nil
+        canFetch = job.state == .completed && (job.fileURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false)
     }
 }
 
@@ -318,6 +318,20 @@ struct BrowserPermissionDTO: Codable, Sendable {
 
 struct CookieVerifyRequestDTO: Codable, Sendable {
     let browser: String
+}
+
+struct WebhookTweetRequestDTO: Codable, Sendable {
+    var url: String? = nil
+    var tweet: String? = nil
+    var tweet_url: String? = nil
+    var link: String? = nil
+    var text: String? = nil
+
+    var candidateText: String? {
+        [url, tweet_url, link, tweet, text]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty }
+    }
 }
 
 struct SettingsDTO: Codable, Sendable {

@@ -239,4 +239,49 @@ final class ContextualFeaturesTests: XCTestCase {
         XCTAssertTrue(fmt.waitForVideo)
         XCTAssertEqual(dto.resolvedRanges?.count, 2)
     }
+
+    func testExtractFirstTweetOrMediaURLNormalizesTwitterVariantsAndText() {
+        XCTAssertEqual(
+            MediaLink.extractFirstTweetOrMediaURL(from: "https://twitter.com/user/status/123456"),
+            "https://x.com/user/status/123456"
+        )
+        XCTAssertEqual(
+            MediaLink.extractFirstTweetOrMediaURL(from: "http://mobile.twitter.com/user/status/123456?s=20"),
+            "https://x.com/user/status/123456?s=20"
+        )
+        XCTAssertEqual(
+            MediaLink.extractFirstTweetOrMediaURL(from: "Liked tweet: https://vxtwitter.com/user/status/999."),
+            "https://x.com/user/status/999"
+        )
+        XCTAssertEqual(
+            MediaLink.extractFirstTweetOrMediaURL(from: "https://x.com/user/status/555/video/1"),
+            "https://x.com/user/status/555/video/1"
+        )
+        XCTAssertNil(MediaLink.extractFirstTweetOrMediaURL(from: "hello world without url"))
+    }
+
+    func testMetadataDecodesMultiVideoTweetPlaylistEntries() {
+        let json = """
+        {
+          "_type": "playlist",
+          "title": "Multi video tweet",
+          "uploader": "Handle",
+          "extractor": "twitter",
+          "entries": [
+            {
+              "duration": 14.5,
+              "thumbnail": "https://pbs.twimg.com/thumb.jpg",
+              "formats": [
+                {"format_id": "hls-720", "height": 720, "vcodec": "avc1", "acodec": "mp4a.40.2", "filesize": 1200000}
+              ]
+            }
+          ]
+        }
+        """
+        let meta = MediaMetadata.decode(from: Data(json.utf8))
+        XCTAssertNotNil(meta)
+        XCTAssertEqual(meta?.duration, 14.5)
+        XCTAssertEqual(meta?.thumbnailURL, "https://pbs.twimg.com/thumb.jpg")
+        XCTAssertEqual(meta?.availableHeights, [720])
+    }
 }

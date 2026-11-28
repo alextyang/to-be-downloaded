@@ -83,6 +83,35 @@ enum AppConfig {
         return directory
     }()
 
+    private static let portableDriveMount = URL(fileURLWithPath: "/Volumes/Portable Drive", isDirectory: true)
+
+    /// Temporary download staging directory on the mini's Portable Drive (`/Volumes/Portable Drive/Data/to-be-downloaded/data`).
+    static var portableDownloadsDirectory: URL? {
+        guard isHeadlessServer else { return nil }
+        let fm = FileManager.default
+        if let override = ProcessInfo.processInfo.environment["TBD_PORTABLE_DATA_DIR"], !override.isEmpty {
+            let dir = URL(fileURLWithPath: override, isDirectory: true)
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            return dir
+        }
+        guard fm.fileExists(atPath: portableDriveMount.path) else { return nil }
+        let dir = portableDriveMount
+            .appendingPathComponent("Data/to-be-downloaded/data", isDirectory: true)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    /// Temporary partial-fragments directory on the mini's Portable Drive (`/Volumes/Portable Drive/Data/to-be-downloaded/tmp/partials`).
+    static var portablePartialsDirectory: URL? {
+        guard isHeadlessServer else { return nil }
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: portableDriveMount.path) else { return nil }
+        let dir = portableDriveMount
+            .appendingPathComponent("Data/to-be-downloaded/tmp/partials", isDirectory: true)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
     /// Marketing version of the bundle (`CFBundleShortVersionString`), used
     /// notably as the User-Agent for the app's network calls.
     static var version: String {

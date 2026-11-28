@@ -253,9 +253,9 @@ final class DownloadEngine: @unchecked Sendable {
     /// cleans it up on its own, and a download of several hours would
     /// lose its fragments there.
     static func partialDirectory(for jobID: UUID) -> URL {
-        AppConfig.supportDirectory
-            .appendingPathComponent("partials", isDirectory: true)
-            .appendingPathComponent(jobID.uuidString, isDirectory: true)
+        let base = AppConfig.portablePartialsDirectory
+            ?? AppConfig.supportDirectory.appendingPathComponent("partials", isDirectory: true)
+        return base.appendingPathComponent(jobID.uuidString, isDirectory: true)
     }
 
     /// Removes partial folders no job depends on anymore.

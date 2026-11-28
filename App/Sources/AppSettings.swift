@@ -359,16 +359,24 @@ final class AppSettings: ObservableObject {
     }
 
     private init() {
-        // Output folder
-        if let path = store.string(forKey: Key.output), !path.isEmpty {
+        // Output folder: on mini headless server, stage temporarily on Portable Drive before MacBook delivery.
+        let defaultDownloads = FileManager.default
+            .urls(for: .downloadsDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Downloads", isDirectory: true)
+        if let portable = AppConfig.portableDownloadsDirectory {
+            if let path = store.string(forKey: Key.output),
+               !path.isEmpty,
+               path != defaultDownloads.path {
+                outputDirectory = URL(fileURLWithPath: path, isDirectory: true)
+            } else {
+                outputDirectory = portable
+                store.set(portable.path, forKey: Key.output)
+            }
+        } else if let path = store.string(forKey: Key.output), !path.isEmpty {
             outputDirectory = URL(fileURLWithPath: path, isDirectory: true)
         } else {
-            // Straight to ~/Downloads: no subfolder named after the app,
-            // files land where people look for them.
-            outputDirectory = FileManager.default
-                .urls(for: .downloadsDirectory, in: .userDomainMask).first
-                ?? FileManager.default.homeDirectoryForCurrentUser
-                    .appendingPathComponent("Downloads", isDirectory: true)
+            outputDirectory = defaultDownloads
         }
 
         defaultKind = MediaKind(rawValue: store.string(forKey: Key.kind) ?? "") ?? .video

@@ -100,6 +100,11 @@ struct MediaMetadata: Codable, Sendable, Equatable {
             let start_time: Double?
             let end_time: Double?
         }
+        struct RawEntry: Decodable {
+            let duration: Double?
+            let thumbnail: String?
+            let formats: [RawFormat]?
+        }
         struct Raw: Decodable {
             let chapters: [RawChapter]?
             let live_status: String?
@@ -110,6 +115,7 @@ struct MediaMetadata: Codable, Sendable, Equatable {
             let duration: Double?
             let thumbnail: String?
             let formats: [RawFormat]?
+            let entries: [RawEntry]?
             let language: String?
             let extractor: String?
             let extractor_key: String?
@@ -122,8 +128,8 @@ struct MediaMetadata: Codable, Sendable, Equatable {
         var metadata = MediaMetadata(
             title: title,
             channel: raw.channel ?? raw.uploader,
-            duration: raw.duration,
-            thumbnailURL: raw.thumbnail
+            duration: raw.duration ?? raw.entries?.first?.duration,
+            thumbnailURL: raw.thumbnail ?? raw.entries?.first?.thumbnail
         )
 
         metadata.isLive = raw.is_live == true || raw.live_status == "is_live"
@@ -146,7 +152,7 @@ struct MediaMetadata: Codable, Sendable, Equatable {
                            start: start, end: end)
         }
 
-        if let formats = raw.formats {
+        if let formats = raw.formats ?? raw.entries?.first?.formats {
             metadata.storyboard = Storyboard.pick(from: formats.compactMap { f in
                 guard f.format_id?.hasPrefix("sb") == true,
                       // Zero sizes would divide by zero when cutting tiles.

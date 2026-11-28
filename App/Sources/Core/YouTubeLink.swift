@@ -184,4 +184,38 @@ enum MediaLink {
             || path.hasSuffix("/shorts")
             || path.hasSuffix("/streams")
     }
+
+    /// Extracts and normalizes the first tweet/media URL from a webhook payload string,
+    /// rewriting alternative Twitter/X frontends (`twitter.com`, `vxtwitter.com`, etc.) to `https://x.com/...`.
+    static func extractFirstTweetOrMediaURL(from raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let pattern = #"https?://[^\s"<>]+"#
+        var candidate = trimmed
+        if let range = trimmed.range(of: pattern, options: .regularExpression) {
+            candidate = String(trimmed[range])
+        }
+        while let last = candidate.last, ".,)]\"'".contains(last) {
+            candidate.removeLast()
+        }
+        guard var components = URLComponents(string: candidate),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = components.host?.lowercased(),
+              !host.isEmpty
+        else { return nil }
+
+        let xAliases: Set<String> = [
+            "twitter.com", "www.twitter.com", "mobile.twitter.com",
+            "fxtwitter.com", "vxtwitter.com", "fixupx.com", "fixvx.com",
+        ]
+        if xAliases.contains(host) {
+            components.scheme = "https"
+            components.host = "x.com"
+        }
+        guard let normalized = components.url?.absoluteString, isSingleInput(normalized) else {
+            return nil
+        }
+        return normalized
+    }
 }

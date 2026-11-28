@@ -446,6 +446,33 @@ final class ServerController: ObservableObject {
             return Self.jsonResponse(["id": id?.uuidString ?? ""])
         }
 
+        // Webhook entry point for IFTTT liked tweets / external automation
+        await server.appendRoute("POST /api/webhook/tweet") { request in
+            let bodyData = try? await request.bodyData
+            let rawText: String? = {
+                if let bodyData,
+                   let dto = try? JSONDecoder().decode(WebhookTweetRequestDTO.self, from: bodyData),
+                   let candidate = dto.candidateText {
+                    return candidate
+                }
+                if let bodyData,
+                   let raw = String(data: bodyData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !raw.isEmpty {
+                    return raw
+                }
+                return request.query["url"]
+            }()
+            guard let rawText, let targetURL = MediaLink.extractFirstTweetOrMediaURL(from: rawText) else {
+                return Self.errorResponse("missing or invalid tweet URL", status: .badRequest)
+            }
+            Task { _ = await downloads.enqueueWebhookVideo(urlString: targetURL) }
+            return Self.jsonResponse([
+                "ok": "true",
+                "status": "accepted",
+                "url": targetURL,
+            ], status: .accepted)
+        }
+
         // Cancel a download
         await server.appendRoute("POST /api/cancel/:id") { (_: HTTPRequest, id: String) in
             if let uuid = UUID(uuidString: id) { await downloads.cancel(uuid) }

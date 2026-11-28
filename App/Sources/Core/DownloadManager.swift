@@ -43,6 +43,9 @@ final class DownloadManager: ObservableObject {
     init(library: LibraryStore = LibraryStore()) {
         self.library = library
         buildEngine()
+        if AppConfig.isHeadlessServer {
+            Task { await MacBookDelivery.flushPending() }
+        }
 
         // Stops all yt-dlp subprocesses on app closure (prevents orphans).
         NotificationCenter.default.addObserver(
@@ -246,6 +249,26 @@ final class DownloadManager: ObservableObject {
         savePending()
         pump()
         return job.id
+    }
+
+    /// Probes a webhook URL first and queues a video download only if video media is found;
+    /// skips text-only/image-only tweets silently without leaving a failed job row.
+    func enqueueWebhookVideo(urlString: String) async -> (queued: Bool, reason: String, jobID: UUID?) {
+        guard let normalized = MediaLink.extractFirstTweetOrMediaURL(from: urlString) else {
+            return (false, "invalid_url", nil)
+        }
+        guard let meta = await fetchMetadata(urlString: normalized) else {
+            return (false, "skipped_no_video", nil)
+        }
+        if meta.extractor?.contains("twitter") == true,
+           meta.availableHeights.isEmpty,
+           meta.duration == nil {
+            return (false, "skipped_no_video", nil)
+        }
+        var format = AppSettings.shared.currentDefaultFormat
+        format.kind = .video
+        let id = startDownload(urlString: normalized, format: format)
+        return (id != nil, id != nil ? "queued" : "engine_not_ready", id)
     }
 
     /// Queues one download per range of the same video.
@@ -757,6 +780,10 @@ final class DownloadManager: ObservableObject {
                         self.breakageFailures = 0
                         if let url { self.library.add(job: job, fileURL: url) }
                         Notifier.shared.downloadFinished(title: job.displayTitle, fileURL: url)
+                        if AppConfig.isHeadlessServer, let url {
+                            let split = job.format.splitChapters
+                            Task { await MacBookDelivery.deliver(fileURL: url, isSplitChapters: split) }
+                        }
                     }
                     self.savePending()
                 case .failed(let message):
