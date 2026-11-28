@@ -72,6 +72,9 @@ final class AppSettings: ObservableObject {
         static let cookieBrowser = "cookiesFromBrowser"
         static let videoContainer = "defaultVideoContainer"
         static let playbackWarnings = "playbackWarningsDismissed"
+        static let videoCodecPolicy = "videoCodecPolicy"
+        static let useCookieFile = "useCookieFile"
+        static let customSubtitleLanguage = "customSubtitleLanguage"
     }
 
     @Published var outputDirectory: URL {
@@ -224,6 +227,15 @@ final class AppSettings: ObservableObject {
     @Published var cookieBrowser: CookieBrowser? {
         didSet { store.set(cookieBrowser?.rawValue ?? "", forKey: Key.cookieBrowser) }
     }
+    @Published var videoCodecPolicy: VideoCodecPolicy {
+        didSet { store.set(videoCodecPolicy.rawValue, forKey: Key.videoCodecPolicy) }
+    }
+    @Published var useCookieFile: Bool {
+        didSet { store.set(useCookieFile, forKey: Key.useCookieFile) }
+    }
+    @Published var customSubtitleLanguage: String {
+        didSet { store.set(customSubtitleLanguage, forKey: Key.customSubtitleLanguage) }
+    }
     @Published private(set) var shortcutKeyCode: Int
     @Published private(set) var shortcutModifiers: UInt
     @Published private(set) var shortcutLabel: String
@@ -285,7 +297,8 @@ final class AppSettings: ObservableObject {
                        audioFormat: audioFormat,
                        subtitles: embedSubtitles,
                        videoContainer: videoContainer,
-                       subtitleFile: saveSubtitleFile)
+                       subtitleFile: saveSubtitleFile,
+                       codecPolicy: videoCodecPolicy)
     }
 
     /// Cycle through System → Light → Dark → System (header toggle button).
@@ -376,6 +389,10 @@ final class AppSettings: ObservableObject {
         remoteControl = store.object(forKey: Key.remoteControl) as? Bool ?? true
         globalShortcut = store.object(forKey: Key.globalShortcut) as? Bool ?? false
         cookieBrowser = CookieBrowser(rawValue: store.string(forKey: Key.cookieBrowser) ?? "")
+        videoCodecPolicy = VideoCodecPolicy(
+            rawValue: store.string(forKey: Key.videoCodecPolicy) ?? "") ?? .compatible
+        useCookieFile = store.object(forKey: Key.useCookieFile) as? Bool ?? false
+        customSubtitleLanguage = store.string(forKey: Key.customSubtitleLanguage) ?? ""
         shortcutKeyCode = store.object(forKey: Key.shortcutKeyCode) as? Int
             ?? GlobalShortcut.defaultKeyCode
         shortcutModifiers = UInt(store.object(forKey: Key.shortcutModifiers) as? Int

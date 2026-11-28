@@ -33,6 +33,24 @@ struct MediaMetadata: Codable, Sendable, Equatable {
     /// The language the video was made in, as yt-dlp names it (`en`, `fr`…).
     /// Unknown for some videos and sites.
     var language: String?
+    /// Scheduled premiere / upcoming livestream not started yet.
+    var isUpcoming: Bool = false
+    /// At least one video stream uses HDR (HLG, PQ/HDR10, Dolby Vision).
+    var hasHDR: Bool = false
+    /// At least one video stream has > 35 fps (e.g. 50 / 60 fps).
+    var hasHighFPS: Bool = false
+    /// Highest rounded fps when `hasHighFPS` is true.
+    var maxFPS: Int? = nil
+    /// Distinct heights offered by the formats list (sorted ascending).
+    var availableHeights: [Int] = []
+    /// Distinct audio track languages when > 1 track exists.
+    var audioLanguages: [String] = []
+    /// Whether SponsorBlock community segments may exist (YouTube extractor).
+    var hasSponsorBlock: Bool = false
+    /// Count of SponsorBlock segments returned by SponsorBlock API (when fetched).
+    var sponsorSegmentsCount: Int = 0
+    /// Lowercased yt-dlp extractor key (e.g. `"youtube"`, `"vimeo"`).
+    var extractor: String? = nil
 
     struct Chapter: Codable, Sendable, Equatable, Hashable {
         var title: String
@@ -56,12 +74,23 @@ struct MediaMetadata: Codable, Sendable, Equatable {
             let rows: Int?
             let columns: Int?
             let fps: Double?
+            let dynamic_range: String?
+            let language: String?
             let fragments: [RawFragment]?
 
             var bytes: Int64? { filesize ?? filesize_approx }
             var isVideoOnly: Bool { (acodec ?? "none") == "none" && (vcodec ?? "none") != "none" }
             var isAudioOnly: Bool { (vcodec ?? "none") == "none" && (acodec ?? "none") != "none" }
+            var isVideoBearing: Bool {
+                (vcodec ?? "none") != "none" && !(format_id?.hasPrefix("sb") ?? false)
+            }
             var isH264: Bool { (vcodec ?? "").hasPrefix("avc1") }
+            var isHDR: Bool {
+                guard let dr = dynamic_range?
+                    .trimmingCharacters(in: .whitespacesAndNewlines).uppercased(),
+                      !dr.isEmpty else { return false }
+                return dr != "SDR"
+            }
         }
         struct RawFragment: Decodable {
             let url: String?
@@ -82,6 +111,9 @@ struct MediaMetadata: Codable, Sendable, Equatable {
             let thumbnail: String?
             let formats: [RawFormat]?
             let language: String?
+            let extractor: String?
+            let extractor_key: String?
+            let webpage_url: String?
         }
         guard let raw = try? JSONDecoder().decode(Raw.self, from: data) else { return nil }
         let title = raw.title?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -95,6 +127,12 @@ struct MediaMetadata: Codable, Sendable, Equatable {
         )
 
         metadata.isLive = raw.is_live == true || raw.live_status == "is_live"
+        metadata.isUpcoming = raw.live_status == "is_upcoming"
+        metadata.extractor = (raw.extractor ?? raw.extractor_key)?
+            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let isYT = (metadata.extractor?.hasPrefix("youtube") == true)
+            || (raw.webpage_url.map(YouTubeLink.isValid) == true)
+        metadata.hasSponsorBlock = isYT
         // The top-level field is the one of the formats yt-dlp would pick,
         // joined with "+" when the picture and the sound both name one.
         let language = raw.language?.split(separator: "+").first
@@ -122,25 +160,47 @@ struct MediaMetadata: Codable, Sendable, Equatable {
                                   columns: columns, secondsPerTile: 1 / fps, sheets: sheets)
             })
 
+            let videoFormats = formats.filter { $0.isVideoBearing }
+            metadata.hasHDR = videoFormats.contains { $0.isHDR }
+            let maxFPSValue = videoFormats.compactMap(\.fps).max() ?? 0
+            metadata.hasHighFPS = maxFPSValue > 35
+            metadata.maxFPS = maxFPSValue > 35 ? Int(maxFPSValue.rounded()) : nil
+            metadata.availableHeights = Array(Set(videoFormats.compactMap(\.height).filter { $0 > 0 })).sorted()
+
+            var seenLangs: [String] = []
+            for f in formats where f.isAudioOnly {
+                if let lang = f.language?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !lang.isEmpty, lang != "und", !seenLangs.contains(lang) {
+                    seenLangs.append(lang)
+                }
+            }
+            metadata.audioLanguages = seenLangs.count > 1 ? seenLangs : []
+
             let audio = formats.filter { $0.isAudioOnly && $0.bytes != nil }
             // The track picked for download is the best available: estimate
             // with the same.
             let bestAudio = audio.max { ($0.abr ?? 0) < ($1.abr ?? 0) }
             metadata.audioBytes = bestAudio?.bytes
 
-            let video = formats.filter { $0.isVideoOnly && $0.height != nil && $0.bytes != nil }
+            let dashVideo = formats.filter { $0.isVideoOnly && $0.height != nil && $0.bytes != nil }
+            let muxedOnly = dashVideo.isEmpty
+            let video = muxedOnly
+                ? videoFormats.filter { $0.height != nil && $0.bytes != nil }
+                : dashVideo
             var sizes: [Int: Int64] = [:]
             for target in VideoQuality.allCases {
                 let candidates = target == .max
                     ? video
                     : video.filter { $0.height! <= target.rawValue }
-                // Same preference order as `-f` selector: resolution first,
-                // H.264 at equal resolution.
                 guard let best = candidates.max(by: { a, b in
-                    a.height! != b.height! ? a.height! < b.height!
-                        : (a.isH264 ? 0 : 1) > (b.isH264 ? 0 : 1)
+                    if a.height! != b.height! { return a.height! < b.height! }
+                    if target.rawValue > 0 && target.rawValue <= 1080 {
+                        return (a.isH264 ? 0 : 1) > (b.isH264 ? 0 : 1)
+                    }
+                    return (a.bytes ?? 0) < (b.bytes ?? 0)
                 }) else { continue }
-                sizes[target.rawValue] = (best.bytes ?? 0) + (bestAudio?.bytes ?? 0)
+                let audioAdd = best.isVideoOnly ? (bestAudio?.bytes ?? 0) : 0
+                sizes[target.rawValue] = (best.bytes ?? 0) + audioAdd
             }
             metadata.videoBytes = sizes.isEmpty ? nil : sizes
         }
@@ -252,6 +312,24 @@ struct MediaMetadata: Codable, Sendable, Equatable {
         guard let channelURL, let url = URL(string: channelURL) else { return nil }
         let last = url.lastPathComponent
         return last.isEmpty ? nil : last
+    }
+
+    private struct SponsorSegment: Decodable {
+        let UUID: String?
+    }
+
+    /// Queries SponsorBlock public API for skip segments count on a YouTube video.
+    static func fetchSponsorBlockCount(videoID: String) async -> Int {
+        guard !videoID.isEmpty,
+              let url = URL(string: "https://sponsor.ajay.app/api/skipSegments?videoID=\(videoID)&categories=%5B%22sponsor%22,%22selfpromo%22,%22interaction%22,%22intro%22,%22outro%22,%22preview%22,%22music_offtopic%22%5D")
+        else { return 0 }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 2.0
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let segments = try? JSONDecoder().decode([SponsorSegment].self, from: data)
+        else { return 0 }
+        return segments.count
     }
 }
 

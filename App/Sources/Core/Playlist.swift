@@ -11,12 +11,20 @@ struct Playlist: Sendable, Equatable, Identifiable {
     var entries: [Entry]
 
     struct Entry: Sendable, Equatable, Identifiable {
-        let id: String          // YouTube video identifier
+        let id: String          // Video identifier or URL
         var title: String
         var duration: Double?
+        var customURL: String? = nil
+        var customThumbnail: String? = nil
 
-        var url: String { "https://www.youtube.com/watch?v=\(id)" }
-        var thumbnailURL: String { "https://i.ytimg.com/vi/\(id)/mqdefault.jpg" }
+        var url: String { customURL ?? "https://www.youtube.com/watch?v=\(id)" }
+        var thumbnailURL: String {
+            if let customThumbnail, !customThumbnail.isEmpty { return customThumbnail }
+            if let ytID = YouTubeLink.videoID(from: url) {
+                return "https://i.ytimg.com/vi/\(ytID)/mqdefault.jpg"
+            }
+            return id.count == 11 ? "https://i.ytimg.com/vi/\(id)/mqdefault.jpg" : ""
+        }
     }
 
     /// Decode `yt-dlp --flat-playlist --dump-single-json`.
@@ -29,6 +37,9 @@ struct Playlist: Sendable, Equatable, Identifiable {
             let id: String?
             let title: String?
             let duration: Double?
+            let url: String?
+            let webpage_url: String?
+            let thumbnail: String?
         }
         struct Raw: Decodable {
             let title: String?
@@ -38,14 +49,29 @@ struct Playlist: Sendable, Equatable, Identifiable {
               let rawEntries = raw.entries
         else { return nil }
 
-        let entries = rawEntries.compactMap { entry -> Entry? in
-            guard let id = entry.id, !id.isEmpty else { return nil }
+        let entries = rawEntries.enumerated().compactMap { index, entry -> Entry? in
+            let rawLink = entry.webpage_url ?? entry.url
+            let id = (entry.id?.isEmpty == false ? entry.id : nil)
+                ?? (rawLink?.isEmpty == false ? rawLink : nil)
+                ?? "item-\(index + 1)"
             // Private or deleted videos appear without usable title: offering
             // them for choice would be pointless.
-            let title = entry.title ?? ""
+            let title = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !title.isEmpty, title != "[Private video]", title != "[Deleted video]"
             else { return nil }
-            return Entry(id: id, title: title, duration: entry.duration)
+            let customURL: String? = {
+                guard let rawLink, rawLink.hasPrefix("http") else { return nil }
+                if YouTubeLink.videoID(from: rawLink) != nil && id.count == 11 { return nil }
+                return rawLink
+            }()
+            let thumb = entry.thumbnail?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return Entry(
+                id: id,
+                title: title,
+                duration: entry.duration,
+                customURL: customURL,
+                customThumbnail: thumb?.isEmpty == false ? thumb : nil
+            )
         }
         guard !entries.isEmpty else { return nil }
 

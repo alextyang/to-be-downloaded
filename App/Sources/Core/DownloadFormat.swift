@@ -24,10 +24,41 @@ enum VideoQuality: Int, CaseIterable, Sendable, Identifiable {
     case p480 = 480
     case p720 = 720
     case p1080 = 1080
+    case p1440 = 1440
+    case p2160 = 2160
     case max = 0
 
     var id: Int { rawValue }
-    var label: String { self == .max ? "Max" : "\(rawValue)p" }
+    var label: String {
+        switch self {
+        case .max:   return "Max"
+        case .p2160: return "4K (2160p)"
+        case .p1440: return "2K (1440p)"
+        default:     return "\(rawValue)p"
+        }
+    }
+}
+
+/// Codec preference in MP4 / MKV containers.
+enum VideoCodecPolicy: String, CaseIterable, Sendable, Identifiable, Codable {
+    case compatible
+    case best
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .compatible: return "Compatible (H.264)"
+        case .best:       return "Highest quality (AV1 / VP9)"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .compatible: return "H.264 up to 1080p for QuickTime and iPhone compatibility."
+        case .best:       return "Prefers AV1 or VP9 when available; needs VLC, IINA or a modern browser."
+        }
+    }
 }
 
 /// Which subtitle track to embed or save, when the video has one.
@@ -203,11 +234,34 @@ struct DownloadFormat: Sendable, Equatable, Codable {
     var videoContainer: VideoContainer = .mp4
     /// Save the subtitles as an `.srt` file next to the video or audio.
     var subtitleFile: Bool = false
+    /// Remove SponsorBlock segments (`--sponsorblock-remove`).
+    var sponsorBlock: Bool = false
+    /// Prefer HDR video stream when available (`--format` HDR branch + `-S hdr`).
+    var preferHDR: Bool = false
+    /// High-FPS control: `nil` = default/auto, `true` = prefer high FPS, `false` = cap at 30 fps.
+    var preferHighFPS: Bool? = nil
+    /// Split into per-chapter files (`--split-chapters`).
+    var splitChapters: Bool = false
+    /// Preferred audio track language code or `"all"` for `--audio-multistreams`.
+    var audioLanguage: String? = nil
+    /// Livestream options.
+    var liveFromStart: Bool = false
+    var waitForVideo: Bool = false
+    /// Codec preference (from Settings).
+    var codecPolicy: VideoCodecPolicy = .compatible
 
     init(kind: MediaKind, videoQuality: VideoQuality = .p1080,
          audioBitrate: AudioBitrate = .k192, audioFormat: AudioFormat = .m4a,
          subtitles: Bool = false, videoContainer: VideoContainer = .mp4,
-         subtitleFile: Bool = false) {
+         subtitleFile: Bool = false,
+         sponsorBlock: Bool = false,
+         preferHDR: Bool = false,
+         preferHighFPS: Bool? = nil,
+         splitChapters: Bool = false,
+         audioLanguage: String? = nil,
+         liveFromStart: Bool = false,
+         waitForVideo: Bool = false,
+         codecPolicy: VideoCodecPolicy = .compatible) {
         self.kind = kind
         self.videoQuality = videoQuality
         self.audioBitrate = audioBitrate
@@ -215,6 +269,14 @@ struct DownloadFormat: Sendable, Equatable, Codable {
         self.subtitles = subtitles
         self.videoContainer = videoContainer
         self.subtitleFile = subtitleFile
+        self.sponsorBlock = sponsorBlock
+        self.preferHDR = preferHDR
+        self.preferHighFPS = preferHighFPS
+        self.splitChapters = splitChapters
+        self.audioLanguage = audioLanguage
+        self.liveFromStart = liveFromStart
+        self.waitForVideo = waitForVideo
+        self.codecPolicy = codecPolicy
     }
 
     /// Every field but `kind` may be missing: `pending.json` written by an
@@ -229,15 +291,36 @@ struct DownloadFormat: Sendable, Equatable, Codable {
         subtitles = try c.decodeIfPresent(Bool.self, forKey: .subtitles) ?? false
         videoContainer = try c.decodeIfPresent(VideoContainer.self, forKey: .videoContainer) ?? .mp4
         subtitleFile = try c.decodeIfPresent(Bool.self, forKey: .subtitleFile) ?? false
+        sponsorBlock = try c.decodeIfPresent(Bool.self, forKey: .sponsorBlock) ?? false
+        preferHDR = try c.decodeIfPresent(Bool.self, forKey: .preferHDR) ?? false
+        preferHighFPS = try c.decodeIfPresent(Bool.self, forKey: .preferHighFPS)
+        splitChapters = try c.decodeIfPresent(Bool.self, forKey: .splitChapters) ?? false
+        audioLanguage = try c.decodeIfPresent(String.self, forKey: .audioLanguage)
+        liveFromStart = try c.decodeIfPresent(Bool.self, forKey: .liveFromStart) ?? false
+        waitForVideo = try c.decodeIfPresent(Bool.self, forKey: .waitForVideo) ?? false
+        codecPolicy = try c.decodeIfPresent(VideoCodecPolicy.self, forKey: .codecPolicy) ?? .compatible
     }
 
     var shortLabel: String {
+        var parts: [String]
         switch kind {
-        case .video: return "\(videoContainer.label) · \(videoQuality.label)"
+        case .video:
+            parts = [videoContainer.label, videoQuality.label]
+            if preferHDR { parts.append("HDR") }
+            if preferHighFPS == false { parts.append("30fps") }
         case .audio:
-            if audioFormat.usesBitrate { return "\(audioFormat.label) · \(audioBitrate.label)" }
-            return audioFormat.keepsOriginal ? "\(audioFormat.label) · original" : audioFormat.label
+            if audioFormat.usesBitrate {
+                parts = [audioFormat.label, audioBitrate.label]
+            } else if audioFormat.keepsOriginal {
+                parts = [audioFormat.label, "original"]
+            } else {
+                parts = [audioFormat.label]
+            }
         }
+        if sponsorBlock { parts.append("No sponsors") }
+        if splitChapters { parts.append("Chapters") }
+        if let lang = audioLanguage, !lang.isEmpty { parts.append(lang) }
+        return parts.joined(separator: " · ")
     }
 
     /// The format a part of the video is actually written in (see

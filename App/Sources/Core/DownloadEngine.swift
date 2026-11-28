@@ -45,11 +45,25 @@ final class DownloadEngine: @unchecked Sendable {
         /// metadata call, the preview and the download would see different
         /// formats.
         var commonArguments: [String] = []
+        /// Comma-separated custom `--sub-langs` override when non-empty.
+        var customSubtitleLanguage: String = ""
+        /// Tier-1 invisible metadata defaults (enabled at runtime in DownloadManager).
+        var embedMetadata: Bool = false
+        var embedChapters: Bool = false
+        var embedThumbnail: Bool = false
+        var concurrentFragments: Int = 1
 
         /// Codes handed to `--sub-langs`, in preference order.
         var subtitleLanguages: [String] {
-            subtitleLanguage.resolvedCodes(originalLanguage: originalLanguage,
-                                           autoCaptions: autoSubtitles)
+            let custom = customSubtitleLanguage.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !custom.isEmpty {
+                let codes = custom.split(separator: ",")
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                if !codes.isEmpty { return codes }
+            }
+            return subtitleLanguage.resolvedCodes(originalLanguage: originalLanguage,
+                                                  autoCaptions: autoSubtitles)
         }
     }
 
@@ -328,6 +342,36 @@ final class DownloadEngine: @unchecked Sendable {
             "-o", pattern,
         ]
 
+        if config.concurrentFragments > 1 {
+            args += ["--concurrent-fragments", "\(config.concurrentFragments)"]
+        }
+        if config.embedMetadata {
+            args += ["--embed-metadata"]
+        }
+        if config.embedChapters {
+            args += ["--embed-chapters"]
+        }
+        if config.embedThumbnail && range == nil
+            && (format.kind == .audio || format.videoContainer == .mp4 || format.videoContainer == .mkv) {
+            args += ["--embed-thumbnail", "--convert-thumbnails", "jpg"]
+        }
+        if format.sponsorBlock {
+            let cats = format.kind == .audio
+                ? "sponsor,selfpromo,music_offtopic"
+                : "sponsor,selfpromo,interaction"
+            args += ["--sponsorblock-remove", cats]
+        }
+        if format.splitChapters && range == nil {
+            args += ["--split-chapters", "-o",
+                     "chapter:%(title)s (Chapters)/%(section_number)02d - %(section_title)s.%(ext)s"]
+        }
+        if format.liveFromStart && range == nil {
+            args += ["--live-from-start"]
+        }
+        if format.waitForVideo && range == nil {
+            args += ["--wait-for-video", "60"]
+        }
+
         if let range {
             // Only the range is fetched: FFmpeg asks YouTube for those bytes
             // (plus the way back to the previous keyframe), never the file.
@@ -341,9 +385,16 @@ final class DownloadEngine: @unchecked Sendable {
         case .video:
             let container = format.videoContainer
             args += videoSelector(quality: format.videoQuality, container: container,
-                                  trimmed: range != nil)
+                                  trimmed: range != nil,
+                                  preferHDR: format.preferHDR,
+                                  preferHighFPS: format.preferHighFPS,
+                                  codecPolicy: format.codecPolicy,
+                                  audioLanguage: format.audioLanguage)
             // A remux, never a re-encode: the streams change box, not codec.
             args += ["--merge-output-format", container.rawValue]
+            if format.audioLanguage == "all" && (container == .mkv || container == .mp4) {
+                args += ["--audio-multistreams"]
+            }
 
             if range != nil {
                 args += ["--downloader-args", "ffmpeg_o:" + clipEncoderArguments(
@@ -381,39 +432,35 @@ final class DownloadEngine: @unchecked Sendable {
         case .audio:
             // On a clip, never the muxed fallback `b`: FFmpeg's ranged request
             // on a muxed stream is refused by YouTube (HTTP 403).
+            let rawLang = format.audioLanguage?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let langPref = (rawLang?.isEmpty == false && rawLang != "all") ? rawLang : nil
+            func audioSelector(_ base: String) -> String {
+                guard let langPref else { return base }
+                return "ba[language^=\(langPref)]/\(base)"
+            }
             switch format.audioFormat {
             case .mp3:
                 args += [
-                    // On a clip, the AAC track first: a copied range of
-                    // YouTube's Opus/WebM track came out twice as long once
-                    // converted (measured: 20 s for a 10 s range), the AAC
-                    // one exact.
-                    "-f", range == nil ? "ba/b" : "ba[ext=m4a]/ba",
+                    "-f", audioSelector(range == nil ? "ba/b" : "ba[ext=m4a]/ba"),
                     "-x",
                     "--audio-format", "mp3",
                     "--audio-quality", "\(format.audioBitrate.rawValue)K",
                 ]
             case .m4a:
-                // Prefers the original AAC track: `--audio-format m4a` then
-                // just remuxes it without re-encoding — faster and no generation
-                // loss.
                 args += [
-                    "-f", range == nil ? "ba[ext=m4a]/ba/b" : "ba[ext=m4a]/ba",
+                    "-f", audioSelector(range == nil ? "ba[ext=m4a]/ba/b" : "ba[ext=m4a]/ba"),
                     "-x",
                     "--audio-format", "m4a",
                 ]
             case .opus:
-                // YouTube's Opus track, remuxed as is. Not on a clip: a copied
-                // Opus range came out with the wrong length, so a clip takes
-                // the AAC range and encodes it to Opus.
                 args += [
-                    "-f", range == nil ? "ba[acodec=opus]/ba/b" : "ba[ext=m4a]/ba",
+                    "-f", audioSelector(range == nil ? "ba[acodec=opus]/ba/b" : "ba[ext=m4a]/ba"),
                     "-x",
                     "--audio-format", "opus",
                 ]
             case .flac, .wav:
                 args += [
-                    "-f", range == nil ? "ba/b" : "ba[ext=m4a]/ba",
+                    "-f", audioSelector(range == nil ? "ba/b" : "ba[ext=m4a]/ba"),
                     "-x",
                     "--audio-format", format.audioFormat.rawValue,
                 ]
@@ -457,52 +504,136 @@ final class DownloadEngine: @unchecked Sendable {
     /// gets HTTP 403.
     static func videoSelector(quality: VideoQuality, container: VideoContainer = .mp4,
                               trimmed: Bool) -> [String] {
-        switch container {
-        case .mov:
-            // H.264 + AAC or nothing: the MOV muxer is only sure of those.
-            // "Max" is then the best H.264, which YouTube stops at 1080p.
-            let h = quality == .max ? 1080 : quality.rawValue
+        videoSelector(quality: quality, container: container, trimmed: trimmed,
+                      preferHDR: false, preferHighFPS: nil,
+                      codecPolicy: .compatible, audioLanguage: nil)
+    }
+
+    static func videoSelector(
+        quality: VideoQuality,
+        container: VideoContainer = .mp4,
+        trimmed: Bool,
+        preferHDR: Bool,
+        preferHighFPS: Bool?,
+        codecPolicy: VideoCodecPolicy,
+        audioLanguage: String?
+    ) -> [String] {
+        let lang = audioLanguage?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveLang = (lang?.isEmpty == false && lang != "all") ? lang : nil
+        let isLegacyDefault = !preferHDR
+            && preferHighFPS == nil
+            && codecPolicy == .compatible
+            && effectiveLang == nil
+            && (quality == .max || quality.rawValue <= 1080)
+
+        if isLegacyDefault {
+            switch container {
+            case .mov:
+                let h = quality == .max ? 1080 : quality.rawValue
+                var choices = [
+                    "bv*[vcodec^=avc1][height<=\(h)]+ba[acodec^=mp4a]",
+                    "bv*[vcodec^=avc1]+ba[acodec^=mp4a]",
+                ]
+                if !trimmed { choices.append("b[vcodec^=avc1]") }
+                return ["-f", choices.joined(separator: "/"), "-S", "res:\(h)"]
+            case .webm:
+                var choices: [String] = []
+                if quality != .max {
+                    choices.append("bv*[ext=webm][height<=\(quality.rawValue)]+ba[ext=webm]")
+                }
+                choices.append("bv*[ext=webm]+ba[ext=webm]")
+                let sort = quality == .max ? "res" : "res:\(quality.rawValue)"
+                return ["-f", choices.joined(separator: "/"), "-S", sort]
+            case .mp4, .mkv:
+                break
+            }
+
+            if quality == .max {
+                return trimmed
+                    ? ["-f", "bv*[height<=2160]+ba/bv*+ba",
+                       "-S", "res:2160,vcodec:h264,acodec:aac,ext:mp4:m4a"]
+                    : ["-f", "bv*+ba/b", "-S", "res,vcodec:h264,acodec:aac,ext:mp4:m4a"]
+            }
+            let h = quality.rawValue
             var choices = [
                 "bv*[vcodec^=avc1][height<=\(h)]+ba[acodec^=mp4a]",
-                "bv*[vcodec^=avc1]+ba[acodec^=mp4a]",
+                "bv*[height<=\(h)]+ba",
             ]
-            if !trimmed { choices.append("b[vcodec^=avc1]") }
-            return ["-f", choices.joined(separator: "/"), "-S", "res:\(h)"]
-        case .webm:
-            // YouTube's VP9/AV1 video and Opus audio, both in WebM. Nothing
-            // else fits a WebM file, and a pair that does not fit would make
-            // yt-dlp switch to MKV on its own.
-            var choices: [String] = []
-            if quality != .max {
-                choices.append("bv*[ext=webm][height<=\(quality.rawValue)]+ba[ext=webm]")
-            }
-            choices.append("bv*[ext=webm]+ba[ext=webm]")
-            let sort = quality == .max ? "res" : "res:\(quality.rawValue)"
-            return ["-f", choices.joined(separator: "/"), "-S", sort]
-        case .mp4, .mkv:
-            break
+            choices += trimmed ? ["bv*+ba"] : ["b[height<=\(h)]", "bv*+ba/b"]
+            return ["-f", choices.joined(separator: "/"), "-S", "res:\(h),ext:mp4:m4a"]
         }
 
-        if quality == .max {
-            // "Best" means the highest resolution: we don't drop down to
-            // 1080p for H.264. At equal resolution, however, H.264 comes first.
-            // A clip is re-encoded with Apple's H.264 encoder, which refuses
-            // pictures above about 4096 × 2304: an 8K stream would fail.
-            return trimmed
-                ? ["-f", "bv*[height<=2160]+ba/bv*+ba",
-                   "-S", "res:2160,vcodec:h264,acodec:aac,ext:mp4:m4a"]
-                : ["-f", "bv*+ba/b", "-S", "res,vcodec:h264,acodec:aac,ext:mp4:m4a"]
+        let fpsFilter = (preferHighFPS == false) ? "[fps<=35]" : ""
+        let audLangFilter = effectiveLang.map { "[language^=\($0)]" } ?? ""
+        let maxHeight: Int? = {
+            if quality == .max { return trimmed ? 2160 : nil }
+            if container == .mov { return min(quality.rawValue, 1080) }
+            return quality.rawValue
+        }()
+        let heightFilter = maxHeight.map { "[height<=\($0)]" } ?? ""
+
+        var sortTokens: [String] = [maxHeight.map { "res:\($0)" } ?? "res"]
+        if preferHDR { sortTokens.append("hdr") }
+        if preferHighFPS == true { sortTokens.append("fps") }
+
+        var choices: [String] = []
+        switch container {
+        case .mov:
+            let aud = "ba[acodec^=mp4a]\(audLangFilter)"
+            choices.append("bv*[vcodec^=avc1]\(heightFilter)\(fpsFilter)+\(aud)")
+            if !audLangFilter.isEmpty {
+                choices.append("bv*[vcodec^=avc1]\(heightFilter)\(fpsFilter)+ba[acodec^=mp4a]")
+            }
+            choices.append("bv*[vcodec^=avc1]+ba[acodec^=mp4a]")
+            if !trimmed { choices.append("b[vcodec^=avc1]") }
+            return ["-f", choices.joined(separator: "/"), "-S", sortTokens.joined(separator: ",")]
+
+        case .webm:
+            if preferHDR {
+                if !audLangFilter.isEmpty {
+                    choices.append("bv*[ext=webm][dynamic_range!=SDR]\(heightFilter)\(fpsFilter)+ba[ext=webm]\(audLangFilter)")
+                }
+                choices.append("bv*[ext=webm][dynamic_range!=SDR]\(heightFilter)\(fpsFilter)+ba[ext=webm]")
+            }
+            if !audLangFilter.isEmpty {
+                choices.append("bv*[ext=webm]\(heightFilter)\(fpsFilter)+ba[ext=webm]\(audLangFilter)")
+            }
+            choices.append("bv*[ext=webm]\(heightFilter)\(fpsFilter)+ba[ext=webm]")
+            choices.append("bv*[ext=webm]+ba[ext=webm]")
+            return ["-f", choices.joined(separator: "/"), "-S", sortTokens.joined(separator: ",")]
+
+        case .mp4, .mkv:
+            if preferHDR {
+                if !audLangFilter.isEmpty {
+                    choices.append("bv*[dynamic_range!=SDR]\(heightFilter)\(fpsFilter)+ba\(audLangFilter)")
+                }
+                choices.append("bv*[dynamic_range!=SDR]\(heightFilter)\(fpsFilter)+ba")
+            }
+            if let maxHeight, maxHeight <= 1080, codecPolicy == .compatible, !preferHDR {
+                if !audLangFilter.isEmpty {
+                    choices.append("bv*[vcodec^=avc1]\(heightFilter)\(fpsFilter)+ba[acodec^=mp4a]\(audLangFilter)")
+                }
+                choices.append("bv*[vcodec^=avc1]\(heightFilter)\(fpsFilter)+ba[acodec^=mp4a]")
+            }
+            if !audLangFilter.isEmpty {
+                choices.append("bv*\(heightFilter)\(fpsFilter)+ba\(audLangFilter)")
+            }
+            choices.append("bv*\(heightFilter)\(fpsFilter)+ba")
+            if !trimmed {
+                if !heightFilter.isEmpty { choices.append("b\(heightFilter)") }
+                choices.append("bv*+ba/b")
+            } else {
+                choices.append("bv*+ba")
+            }
+            if codecPolicy == .compatible && !preferHDR {
+                sortTokens += ["vcodec:h264", "acodec:aac", "ext:mp4:m4a"]
+            } else if container == .mp4 {
+                sortTokens += ["vcodec:av01", "acodec:aac", "ext:mp4:m4a"]
+            } else {
+                sortTokens += ["vcodec:av01"]
+            }
+            return ["-f", choices.joined(separator: "/"), "-S", sortTokens.joined(separator: ",")]
         }
-        let h = quality.rawValue
-        // The codec is filtered IN the selector, not just sorted: with a
-        // simple `-S`, yt-dlp selected the muxed HLS stream (heavier,
-        // fragmented) over the DASH pair avc1 + m4a.
-        var choices = [
-            "bv*[vcodec^=avc1][height<=\(h)]+ba[acodec^=mp4a]",
-            "bv*[height<=\(h)]+ba",
-        ]
-        choices += trimmed ? ["bv*+ba"] : ["b[height<=\(h)]", "bv*+ba/b"]
-        return ["-f", choices.joined(separator: "/"), "-S", "res:\(h),ext:mp4:m4a"]
     }
 
     /// Bitrate of a clip's picture, in kilobits per second.
@@ -521,6 +652,8 @@ final class DownloadEngine: @unchecked Sendable {
         case .p480:  return 2_500
         case .p720:  return 5_000
         case .p1080: return 8_000
+        case .p1440: return 14_000
+        case .p2160: return 24_000
         case .max:   return 24_000
         }
     }

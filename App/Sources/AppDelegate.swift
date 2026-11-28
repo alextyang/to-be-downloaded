@@ -31,8 +31,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let store = LibraryStore()
         let downloads = DownloadManager(library: store)
-        let httpServer = ServerController(downloads: downloads)
         let engineUpdater = EngineUpdater()
+        let httpServer = ServerController(downloads: downloads, updater: engineUpdater)
         let ffmpegInstaller = FFmpegInstaller()
 
         self.library = store
@@ -70,7 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard url.scheme?.lowercased() == AppConfig.urlScheme,
               let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let link = components.queryItems?.first(where: { $0.name == "url" })?.value,
-              YouTubeLink.isValid(link)
+              MediaLink.isSingleInput(link)
         else { return }
         post(link)
     }
@@ -96,7 +96,7 @@ final class ServiceProvider: NSObject {
 
         guard let link = candidates
             .map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) })
-            .first(where: YouTubeLink.isValid)
+            .first(where: MediaLink.isSingleInput)
         else {
             error.pointee = "That is not a YouTube link." as NSString
             return

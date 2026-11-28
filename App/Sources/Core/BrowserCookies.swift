@@ -80,9 +80,26 @@ enum CookieBrowser: String, CaseIterable, Identifiable, Sendable, Codable {
         allCases.filter { $0.bundleIdentifiers.contains(where: isInstalled) }
     }
 
+    /// Headless Netscape cookie file managed under `AppConfig.supportDirectory`.
+    static var cookieFileURL: URL {
+        AppConfig.supportDirectory.appendingPathComponent("cookies.txt")
+    }
+
+    static var hasCookieFile: Bool {
+        FileManager.default.fileExists(atPath: cookieFileURL.path)
+    }
+
     /// Arguments for yt-dlp; nothing when the option is off.
     static func arguments(for browser: CookieBrowser?) -> [String] {
         browser.map { ["--cookies-from-browser", $0.ytDlpName] } ?? []
+    }
+
+    /// Arguments honoring headless `cookies.txt` first when enabled and present.
+    static func arguments(for browser: CookieBrowser?, useCookieFile: Bool) -> [String] {
+        if useCookieFile, hasCookieFile {
+            return ["--cookies", cookieFileURL.path]
+        }
+        return arguments(for: browser)
     }
 
     // MARK: - Safari and Full Disk Access

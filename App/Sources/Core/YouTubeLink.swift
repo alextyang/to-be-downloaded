@@ -111,3 +111,77 @@ enum YouTubeLink {
         videoID(from: string).map { "https://i.ytimg.com/vi/\($0)/mqdefault.jpg" }
     }
 }
+
+/// Universal link & query validation for `yt-dlp` (any supported site, multi-line
+/// batch URLs, or `ytsearch:` queries), while delegating YouTube-specific fast
+/// paths (oEmbed, instant thumbnails, playlists, `?t=`) to `YouTubeLink`.
+enum MediaLink {
+
+    /// Split pasted input into non-empty trimmed lines (batch URLs or queries).
+    static func extractInputs(from string: String) -> [String] {
+        string
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    /// True if a single trimmed item is an `http(s)://` URL with a host or a
+    /// `ytsearch[N|date]:query` specifier.
+    static func isSingleInput(_ string: String) -> Bool {
+        let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let lower = trimmed.lowercased()
+        if lower.hasPrefix("ytsearch"), let colon = trimmed.firstIndex(of: ":") {
+            let prefix = lower[..<colon]
+            let validPrefix = prefix == "ytsearch"
+                || prefix == "ytsearchdate"
+                || (prefix.hasPrefix("ytsearch")
+                    && prefix.count > 8
+                    && prefix.dropFirst(8).allSatisfy(\.isNumber))
+            let query = trimmed[trimmed.index(after: colon)...]
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return validPrefix && !query.isEmpty
+        }
+        guard let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = url.host,
+              !host.isEmpty
+        else { return false }
+        return true
+    }
+
+    /// True when the input holds one or more valid URLs or a `ytsearch:` query.
+    static func isSupported(_ string: String) -> Bool {
+        let items = extractInputs(from: string)
+        guard !items.isEmpty else { return false }
+        return items.allSatisfy(isSingleInput)
+    }
+
+    /// True for multi-line batch inputs, YouTube playlists, `list=` URLs,
+    /// channel tabs, SoundCloud sets/albums, or `ytsearch<N>:` (N > 1).
+    static func isPlaylistLike(_ string: String) -> Bool {
+        let items = extractInputs(from: string)
+        if items.count > 1 { return true }
+        guard let single = items.first else { return false }
+        if YouTubeLink.playlistURL(from: single) != nil { return true }
+        let lower = single.lowercased()
+        if lower.hasPrefix("ytsearch"), let colon = lower.firstIndex(of: ":") {
+            let suffix = lower[lower.index(lower.startIndex, offsetBy: 8)..<colon]
+            if let count = Int(suffix), count > 1 { return true }
+            return false
+        }
+        guard let components = URLComponents(string: single) else { return false }
+        if let list = components.queryItems?.first(where: { $0.name == "list" })?.value,
+           !list.isEmpty, !list.hasPrefix("RD") {
+            return true
+        }
+        let path = components.path.lowercased()
+        return path.contains("/playlist")
+            || path.contains("/sets/")
+            || path.contains("/album/")
+            || path.hasSuffix("/videos")
+            || path.hasSuffix("/shorts")
+            || path.hasSuffix("/streams")
+    }
+}

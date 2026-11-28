@@ -61,7 +61,11 @@ struct DownloadPane: View {
 
     private var trimmedURL: String { urlText.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private var isValidURL: Bool { YouTubeLink.isValid(trimmedURL) }
+    @State private var ctxSponsorBlock = false
+    @State private var ctxPreferHDR = false
+    @State private var ctxHighFPS = true
+
+    private var isValidURL: Bool { MediaLink.isSupported(trimmedURL) }
     private var hasInvalidInput: Bool { !trimmedURL.isEmpty && !isValidURL }
 
     private var currentFormat: DownloadFormat {
@@ -71,7 +75,11 @@ struct DownloadPane: View {
                        audioFormat: settings.audioFormat,
                        subtitles: settings.embedSubtitles,
                        videoContainer: settings.videoContainer,
-                       subtitleFile: settings.saveSubtitleFile)
+                       subtitleFile: settings.saveSubtitleFile,
+                       sponsorBlock: ctxSponsorBlock,
+                       preferHDR: kind == .video && ctxPreferHDR,
+                       preferHighFPS: (kind == .video && preview?.hasHighFPS == true) ? ctxHighFPS : nil,
+                       codecPolicy: settings.videoCodecPolicy)
     }
 
     /// Library entry matching the entered link, if there is one.
@@ -134,7 +142,7 @@ struct DownloadPane: View {
         .task { refreshClipboard() }
         // A link typed or pasted via keyboard also counts as "handled".
         .onChange(of: trimmedURL) { value in
-            if YouTubeLink.isValid(value) { handledLinks.insert(value) }
+            if MediaLink.isSupported(value) { handledLinks.insert(value) }
         }
         .onReceive(NotificationCenter.default.publisher(
             for: NSApplication.didBecomeActiveNotification)) { _ in refreshClipboard() }
@@ -162,7 +170,7 @@ struct DownloadPane: View {
             if hasInvalidInput {
                 Spacer().frame(height: Theme.Space.s12)
                 InlineNotice(symbol: "exclamationmark.triangle.fill",
-                             message: "Only YouTube links are supported.")
+                             message: "Enter a supported media URL or ytsearch: query.")
             } else if let existing = alreadyDownloaded {
                 Spacer().frame(height: Theme.Space.s12)
                 InlineNotice(
@@ -318,6 +326,28 @@ struct DownloadPane: View {
     private var linkPreviewCard: some View {
         VStack(alignment: .leading, spacing: Theme.Space.s10) {
             linkPreviewHeader
+            if let preview, preview.hasSponsorBlock || (kind == .video && (preview.hasHDR || preview.hasHighFPS)) {
+                HStack(spacing: Theme.Space.s6) {
+                    if preview.hasSponsorBlock {
+                        contextTogglePill(
+                            preview.sponsorSegmentsCount > 0
+                                ? "Skip sponsors · \(preview.sponsorSegmentsCount)"
+                                : "Skip sponsors",
+                            isOn: $ctxSponsorBlock
+                        )
+                    }
+                    if kind == .video && preview.hasHDR {
+                        contextTogglePill("HDR", isOn: $ctxPreferHDR)
+                    }
+                    if kind == .video && preview.hasHighFPS {
+                        contextTogglePill(
+                            ctxHighFPS ? "\(preview.maxFPS ?? 60) fps" : "30 fps",
+                            isOn: $ctxHighFPS
+                        )
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
             if showsTrimBar, let duration = preview?.duration {
                 TrimEditor(ranges: $ranges, selection: $rangeSelection,
                            duration: duration, metadata: preview, format: currentFormat)
@@ -569,7 +599,7 @@ struct DownloadPane: View {
             // row is centred, so every switch used to slide the Video/Audio
             // toggle sideways. Widest case sets the slot.
             qualityMenu
-                .frame(width: 108, alignment: .leading)
+                .frame(width: 118, alignment: .leading)
 
             // The estimate arrives a moment after the link, so its slot is
             // reserved too, empty or not.
@@ -883,6 +913,9 @@ struct DownloadPane: View {
             manager.startDownload(urlString: link, format: currentFormat)
         }
         ranges = []
+        ctxSponsorBlock = false
+        ctxPreferHDR = false
+        ctxHighFPS = true
         urlText = ""
         preview = nil
         quickPreview = nil
@@ -920,6 +953,9 @@ struct DownloadPane: View {
         quickPreview = nil
         preview = nil
         ranges = []
+        ctxSponsorBlock = false
+        ctxPreferHDR = false
+        ctxHighFPS = true
         guard showsLinkPreview else { return }
         try? await Task.sleep(nanoseconds: 250_000_000)
         guard !Task.isCancelled else { return }
@@ -957,7 +993,7 @@ struct DownloadPane: View {
     private func refreshClipboard() {
         guard trimmedURL.isEmpty,
               let copied = NSPasteboard.general.string(forType: .string),
-              YouTubeLink.isValid(copied) else {
+              MediaLink.isSingleInput(copied) else {
             clipboardSuggestion = nil
             return
         }
@@ -970,13 +1006,13 @@ struct DownloadPane: View {
     private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
         guard let provider = providers.first else { return false }
         _ = provider.loadObject(ofClass: URL.self) { url, _ in
-            if let url, YouTubeLink.isValid(url.absoluteString) {
+            if let url, MediaLink.isSingleInput(url.absoluteString) {
                 Task { @MainActor in urlText = url.absoluteString }
             }
         }
         if provider.canLoadObject(ofClass: String.self) {
             _ = provider.loadObject(ofClass: String.self) { string, _ in
-                if let string, YouTubeLink.isValid(string) {
+                if let string, MediaLink.isSupported(string) {
                     Task { @MainActor in
                         urlText = string.trimmingCharacters(in: .whitespacesAndNewlines)
                     }
@@ -985,4 +1021,19 @@ struct DownloadPane: View {
         }
         return true
     }
+
+    private func contextTogglePill(_ label: String, isOn: Binding<Bool>) -> some View {
+        Button { isOn.wrappedValue.toggle() } label: {
+            Text(label)
+                .font(Theme.Text.caption)
+                .foregroundStyle(isOn.wrappedValue ? Theme.inkOn : Theme.labelSecondary)
+                .padding(.horizontal, Theme.Space.s10)
+                .padding(.vertical, 4)
+                .background(
+                    Capsule().fill(isOn.wrappedValue ? Theme.ink : Theme.fillSecondary)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
 }

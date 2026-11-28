@@ -93,14 +93,21 @@ final class LibraryStore: ObservableObject {
     /// writes ten ways (`youtu.be`, `t=` parameter, `si=` sharing, etc.) and
     /// comparing strings would almost never detect anything.
     func existing(forURL url: String, kind: MediaKind) -> LibraryItem? {
-        guard let videoID = YouTubeLink.videoID(from: url) else { return nil }
+        if let videoID = YouTubeLink.videoID(from: url) {
+            return sorted.first {
+                $0.kind == kind
+                    && $0.range == nil
+                    && $0.fileExists
+                    && YouTubeLink.videoID(from: $0.sourceURL) == videoID
+            }
+        }
+        let normalized = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.isEmpty else { return nil }
         return sorted.first {
             $0.kind == kind
-                // A clip is not the video: having 30 seconds of it does not
-                // mean you already have it.
                 && $0.range == nil
                 && $0.fileExists
-                && YouTubeLink.videoID(from: $0.sourceURL) == videoID
+                && $0.sourceURL.trimmingCharacters(in: .whitespacesAndNewlines) == normalized
         }
     }
 

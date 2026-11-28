@@ -34,6 +34,8 @@ final class DownloadManager: ObservableObject {
 
     /// Persistent library fed with each successful download.
     let library: LibraryStore
+    /// Library IDs hidden from the web session list via Clear (does not delete library entries).
+    private var hiddenLibraryIDs: Set<UUID> = []
 
     init(library: LibraryStore = LibraryStore()) {
         self.library = library
@@ -87,7 +89,7 @@ final class DownloadManager: ObservableObject {
     func downloadFromClipboard() -> UUID? {
         guard AppSettings.shared.onboarded,
               let copied = NSPasteboard.general.string(forType: .string),
-              YouTubeLink.isValid(copied)
+              MediaLink.isSingleInput(copied)
         else { return nil }
         return startDownload(
             urlString: copied.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -121,7 +123,12 @@ final class DownloadManager: ObservableObject {
                 outputPattern: settings.outputPattern,
                 subtitleLanguage: settings.subtitleLanguage,
                 autoSubtitles: settings.autoSubtitles,
-                commonArguments: Self.commonArguments()
+                commonArguments: Self.commonArguments(),
+                customSubtitleLanguage: settings.customSubtitleLanguage,
+                embedMetadata: true,
+                embedChapters: true,
+                embedThumbnail: true,
+                concurrentFragments: 4
             ))
             setupError = nil
             needsFFmpeg = false
@@ -145,7 +152,9 @@ final class DownloadManager: ObservableObject {
         let cache = AppConfig.cacheDirectory.appendingPathComponent("yt-dlp", isDirectory: true)
         return BinaryLocator.jsRuntimeArguments()
             + ["--cache-dir", cache.path]
-            + CookieBrowser.arguments(for: AppSettings.shared.cookieBrowser)
+            + CookieBrowser.arguments(
+                for: AppSettings.shared.cookieBrowser,
+                useCookieFile: AppSettings.shared.useCookieFile)
     }
 
     var isReady: Bool { engine != nil }
@@ -388,7 +397,20 @@ final class DownloadManager: ObservableObject {
         if let running = metadataTasks[key] { return await running.value }
         guard let engine else { return nil }
 
-        let task = Task<MediaMetadata?, Never> { await engine.fetchMetadata(url: urlString) }
+        let vid = YouTubeLink.videoID(from: urlString)
+        let task = Task<MediaMetadata?, Never> {
+            async let metaTask = engine.fetchMetadata(url: urlString)
+            async let sbTask: Int = {
+                guard let vid else { return 0 }
+                return await MediaMetadata.fetchSponsorBlockCount(videoID: vid)
+            }()
+            guard var found = await metaTask else { return nil }
+            if let vid, !vid.isEmpty {
+                found.hasSponsorBlock = true
+                found.sponsorSegmentsCount = await sbTask
+            }
+            return found
+        }
         metadataTasks[key] = task
         let found = await task.value
         metadataTasks[key] = nil
@@ -404,13 +426,57 @@ final class DownloadManager: ObservableObject {
 
     // MARK: - Access for HTTP server (Sendable data)
 
-    /// JSON snapshot of all jobs.
-    func snapshot() -> [JobDTO] { jobs.map(JobDTO.init) }
+    /// JSON snapshot of active/session jobs plus persisted library downloads still on disk.
+    func snapshot() -> [JobDTO] {
+        var result = jobs.map(JobDTO.init)
+        let seen = Set(jobs.map(\.id))
+        let persisted = library.sorted
+            .filter { !seen.contains($0.id) && !hiddenLibraryIDs.contains($0.id) && $0.fileExists }
+            .prefix(50)
+            .map { item in
+                JobDTO(
+                    id: item.id.uuidString,
+                    title: item.title,
+                    channel: item.channel,
+                    thumbnail: item.thumbnailURL,
+                    format: item.formatLabel,
+                    state: "completed",
+                    progress: 1,
+                    fraction: nil,
+                    downloaded: nil,
+                    total: nil,
+                    speed: nil,
+                    eta: nil,
+                    fileName: item.fileURL.lastPathComponent,
+                    fileSize: item.fileSize,
+                    error: nil,
+                    canFetch: true
+                )
+            }
+        result.append(contentsOf: persisted)
+        return result
+    }
 
-    /// URL of the finished file from a completed job, else nil.
+    /// URL of the finished file (session or persisted library), plus whether split-chapters folder applies.
     func fileURL(forJobID id: UUID) -> URL? {
-        guard let job = jobs.first(where: { $0.id == id }), job.state == .completed else { return nil }
-        return job.fileURL
+        if let job = jobs.first(where: { $0.id == id }), job.state == .completed {
+            return job.fileURL
+        }
+        if let item = library.items.first(where: { $0.id == id }), item.fileExists {
+            return item.fileURL
+        }
+        return nil
+    }
+
+    /// True if a completed job used `--split-chapters`.
+    func isSplitChaptersJob(id: UUID) -> Bool {
+        if let job = jobs.first(where: { $0.id == id }) {
+            return job.format.splitChapters
+        }
+        if let item = library.items.first(where: { $0.id == id }) {
+            return item.formatLabel.contains("Chapters")
+        }
+        return false
     }
 
     func cancel(_ jobID: UUID) {
@@ -458,6 +524,9 @@ final class DownloadManager: ObservableObject {
 
     func removeCompleted() {
         jobs.removeAll { $0.state == .completed || $0.state == .failed || $0.state == .cancelled }
+        for item in library.items {
+            hiddenLibraryIDs.insert(item.id)
+        }
     }
 
     /// Removes a single job (cancels first if it's still running).
