@@ -28,7 +28,7 @@ APP_NAME="TBD"
 # Renaming it would leave anyone who installed from the DMG with two copies of
 # the app. Spotlight searches case-insensitively, so nothing is lost by
 # leaving it. See also the cask target in release.sh.
-INSTALLED_NAME="TBD - To be downloaded"
+INSTALLED_NAME="TBD"
 BUNDLE_ID="com.byelior.tbd"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TARGET="/Applications/$INSTALLED_NAME.app"

@@ -26,7 +26,7 @@ set -euo pipefail
 APP_NAME="TBD"
 # Name of the volume mounted in Finder, the only place in the build where the
 # acronym is spelled out — this is what someone opening the DMG sees.
-VOLUME_NAME="TBD - To Be Downloaded"
+VOLUME_NAME="TBD"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DERIVED="${TBD_DERIVED_DATA:-$HOME/Runtime/to-be-downloaded/cache/ReleaseDerivedData}"
 DIST="${TBD_DIST_DIR:-$HOME/Runtime/to-be-downloaded/tmp/dist}"

@@ -148,7 +148,7 @@ enum CookieBrowser: String, CaseIterable, Identifiable, Sendable, Codable {
                 + "Try again and choose Allow, or turn off browser cookies in Settings."
         }
         if lower.contains("cookies database") {
-            return "TBD found no cookies for this browser. Open it once and sign in to YouTube, "
+            return "TBD found no cookies for this browser. Open it once and sign in to the site, "
                 + "or choose another browser in Settings."
         }
         return nil

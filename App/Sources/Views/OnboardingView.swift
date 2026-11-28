@@ -65,7 +65,7 @@ struct OnboardingView: View {
 
             Spacer().frame(height: Theme.Space.s8)
 
-            Text("The Mac YouTube downloader that just works.")
+            Text("The Mac media downloader that just works.")
                 .font(Theme.Text.body)
                 .foregroundStyle(Theme.labelSecondary)
                 .multilineTextAlignment(.center)

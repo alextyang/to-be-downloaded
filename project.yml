@@ -77,8 +77,8 @@ targets:
         INFOPLIST_FILE: App/Info.plist
         CODE_SIGN_ENTITLEMENTS: App/TBD.entitlements
         GENERATE_INFOPLIST_FILE: NO
-        INFOPLIST_KEY_CFBundleName: To Be Downloaded
-        INFOPLIST_KEY_CFBundleDisplayName: TBD - To Be Downloaded
+        INFOPLIST_KEY_CFBundleName: TBD
+        INFOPLIST_KEY_CFBundleDisplayName: TBD
         # Required by notarization, and by nothing else. Note that this
         # setting only governs the signature XCODE applies: scripts/build.sh
         # builds with CODE_SIGNING_ALLOWED=NO and signs by hand, so what

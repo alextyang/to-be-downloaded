@@ -165,7 +165,7 @@ enum VideoContainer: String, CaseIterable, Sendable, Identifiable, Codable {
         case .mp4:  return "Opens everywhere, including QuickTime and iPhone."
         case .mov:  return "H.264 only, so up to 1080p. Opens everywhere on Apple devices."
         case .mkv:  return "No re-encoding. QuickTime can't open MKV: use VLC or IINA."
-        case .webm: return "YouTube's own VP9 and Opus streams, no re-encoding. "
+        case .webm: return "Native VP9/AV1 and Opus streams, no re-encoding. "
                          + "QuickTime can't open WebM: use VLC, IINA or a browser."
         }
     }
@@ -209,7 +209,7 @@ enum AudioFormat: String, CaseIterable, Sendable, Identifiable, Codable {
     var detail: String {
         switch self {
         case .m4a:  return "Keeps the original audio. No re-encoding, better quality."
-        case .opus: return "Keeps YouTube's Opus audio. No re-encoding. Not every player reads it."
+        case .opus: return "Keeps the original Opus audio. No re-encoding. Not every player reads it."
         case .mp3:  return "Re-encoded, lower quality"
         case .flac: return "Re-encoded, lossless from here. Larger, not better than the source."
         case .wav:  return "Re-encoded, uncompressed. Very large."

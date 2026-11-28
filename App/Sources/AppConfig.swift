@@ -12,10 +12,10 @@ enum AppConfig {
 
     /// Expanded acronym. Finder, Spotlight, About dialog — everywhere
     /// someone might encounter the app without knowing what "TBD" means.
-    static let fullName = "TBD - To Be Downloaded"
+    static let fullName = "TBD"
 
     /// Common name, read in the UI and app menu.
-    static let displayName = "To Be Downloaded"
+    static let displayName = "TBD"
 
     /// Acronym alone, for tight spaces: menu bar, User-Agent,
     /// folder name.

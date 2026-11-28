@@ -38,7 +38,7 @@ struct PlaylistSheet: View {
                 .font(Theme.Text.title3)
                 .foregroundStyle(Theme.label)
                 .lineLimit(2)
-            Text("\(playlist.entries.count) videos in this playlist")
+            Text(playlist.title == "Batch Download" ? "\(playlist.entries.count) links in this batch" : "\(playlist.entries.count) items in this playlist")
                 .font(Theme.Text.caption)
                 .foregroundStyle(Theme.labelSecondary)
         }

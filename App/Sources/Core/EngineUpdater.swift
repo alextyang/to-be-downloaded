@@ -28,7 +28,7 @@ enum UpdateChannel: String, CaseIterable, Identifiable, Sendable {
     var detail: String {
         switch self {
         case .stable:  return "Official releases, every few weeks"
-        case .nightly: return "Same-day fixes when YouTube changes"
+        case .nightly: return "Same-day fixes when sites change"
         }
     }
 

@@ -263,9 +263,8 @@ struct DownloadPane: View {
             guard videoQuality == .max, !isTrimming,
                   !settings.maxQualityWarningDismissed else { return nil }
             return ("max-mp4",
-                    "Max downloads up to 4K, which YouTube only serves as VP9. "
-                    + "QuickTime cannot play it. You'll need another player such as "
-                    + "VLC or IINA.")
+                    "Max downloads up to 4K (often VP9 or AV1), which QuickTime cannot play. "
+                    + "You'll need another player such as VLC or IINA.")
         case .mov:
             return nil
         case .mkv:
@@ -498,7 +497,7 @@ struct DownloadPane: View {
         case .stale:
             InlineNotice(
                 symbol: "exclamationmark.triangle.fill",
-                message: "That failure is the kind YouTube causes when it changes. "
+                message: "That failure usually happens when a site changes. "
                     + "Updating the engine usually fixes it.",
                 actionTitle: "Update",
                 action: updateEngine)
@@ -538,7 +537,7 @@ struct DownloadPane: View {
 
     private var urlField: some View {
         HStack(spacing: Theme.Space.s8) {
-            TextField("Paste a YouTube link…", text: $urlText)
+            TextField("Paste a link, batch URLs, or search…", text: $urlText)
                 .textFieldStyle(.plain)
                 .font(.system(size: 15))
                 .foregroundStyle(Theme.label)

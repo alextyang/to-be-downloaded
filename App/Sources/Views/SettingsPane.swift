@@ -134,9 +134,9 @@ struct SettingsPane: View {
 
                 section("Browser Cookies") {
                     row("Use cookies from",
-                        detail: "For videos YouTube shows only to signed-in viewers. "
-                              + "Off by default. Use a second YouTube account, not your "
-                              + "main one: yt-dlp can sign that browser out of YouTube.",
+                        detail: "For age-restricted or members-only media that requires a signed-in session. "
+                              + "Off by default. Use a secondary account where possible: "
+                              + "yt-dlp can invalidate a browser session.",
                         wraps: true) {
                         Picker("", selection: cookieBrowserBinding) {
                             Text("Off").tag(CookieBrowser?.none)
@@ -235,7 +235,7 @@ struct SettingsPane: View {
                     // said the app already does it.
                     row("Keep components up to date",
                         detail: "yt-dlp and FFmpeg update themselves in the background, "
-                              + "once a day. YouTube changes often, and this is what "
+                              + "once a day. Sites change often, and this is what "
                               + "keeps downloads working.",
                         wraps: true) {
                         Toggle("", isOn: $settings.autoUpdateEngine)
@@ -390,11 +390,10 @@ struct SettingsPane: View {
         guard settings.defaultVideoQuality == .max else { return nil }
         switch settings.videoContainer {
         case .mp4:
-            return "Max downloads up to 4K, which YouTube only serves as VP9. "
-                + "QuickTime cannot play it. You'll need another player such as "
-                + "VLC or IINA."
+            return "Max downloads up to 4K (often VP9 or AV1), which QuickTime cannot play. "
+                + "You'll need another player such as VLC or IINA."
         case .mov:
-            return "In MOV, Max stops at 1080p: YouTube serves H.264 no higher."
+            return "In MOV, Max stops at 1080p (H.264 only)."
         case .mkv, .webm:
             return "Max downloads up to 4K."
         }
@@ -575,11 +574,11 @@ struct SettingsPane: View {
                       url: AppConfig.Credits.ffmpeg)
             divider
             creditRow("QuickJS-NG",
-                      detail: "Runs the JavaScript YouTube uses to protect its videos. MIT.",
+                      detail: "Runs JavaScript challenges used by video sites. MIT.",
                       url: AppConfig.Credits.quickJS)
             divider
             creditRow("FlyingFox",
-                      detail: "The HTTP server behind Remote Control. MIT.",
+                      detail: "The HTTP server for headless web mode. MIT.",
                       url: AppConfig.Credits.flyingFox)
             divider
             creditRow("License",
