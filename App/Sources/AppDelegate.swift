@@ -8,8 +8,8 @@ extension Notification.Name {
     static let externalDownloadRequest = Notification.Name("externalDownloadRequest")
 }
 
-/// Headless background controller: runs the HTTP server and download engine
-/// without opening windows or showing a menu bar item.
+/// Application delegate supporting both desktop GUI mode (MacBook, no web server)
+/// and headless server mode (Mini behind the ops port doorbell).
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
 
@@ -21,13 +21,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var ffmpeg: FFmpegInstaller?
     private var updateTask: Task<Void, Never>?
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(AppConfig.isHeadlessServer ? .accessory : .regular)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
+        let headless = AppConfig.isHeadlessServer
+        NSApp.setActivationPolicy(headless ? .accessory : .regular)
         NSWindow.allowsAutomaticWindowTabbing = false
         NSApp.servicesProvider = services
         NSUpdateDynamicServices()
 
         BinaryLocator.bootstrapExistingFFmpegIfNeeded()
+
+        guard headless else {
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
 
         let store = LibraryStore()
         let downloads = DownloadManager(library: store)
@@ -81,8 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-/// "Download with …" entry in the Services menu, available as soon as a
-/// YouTube link is selected in any app.
+/// "Download with …" entry in the Services menu.
 final class ServiceProvider: NSObject {
     @objc func downloadYouTubeLink(
         _ pasteboard: NSPasteboard,
@@ -98,7 +107,7 @@ final class ServiceProvider: NSObject {
             .map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) })
             .first(where: MediaLink.isSingleInput)
         else {
-            error.pointee = "That is not a YouTube link." as NSString
+            error.pointee = "That is not a supported media link." as NSString
             return
         }
         AppDelegate.post(link)

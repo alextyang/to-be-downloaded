@@ -30,7 +30,7 @@ enum AppRoute: String, Hashable, CaseIterable, Identifiable {
     }
 
     /// The three main destinations; Settings is anchored at the bottom.
-    static let primary: [AppRoute] = [.download, .library, .network]
+    static let primary: [AppRoute] = [.download, .library]
 }
 
 /// App shell: macOS-style sidebar + detail panel.
@@ -74,7 +74,7 @@ struct RootView: View {
         .task {
             // Only if the user asked for it. Launching the app opens no port:
             // that was the single most objected-to behaviour of 1.0.
-            if settings.remoteControl { server.start() }
+            BinaryLocator.bootstrapExistingFFmpegIfNeeded()
             Notifier.shared.requestAuthorization()
             library.pruneMissingFiles()
             // Downloads left off at last shutdown: we propose to resume them,

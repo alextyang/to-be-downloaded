@@ -53,7 +53,7 @@ struct MenuBarView: View {
 
     private var menu: some View {
         VStack(alignment: .leading, spacing: Theme.Space.s10) {
-            header
+            if AppConfig.isHeadlessServer { header }
 
             if let link = clipboardLink {
                 Button {
@@ -213,7 +213,7 @@ struct MenuBarView: View {
 
     private func refreshClipboard() {
         guard let copied = NSPasteboard.general.string(forType: .string),
-              YouTubeLink.isValid(copied) else {
+              MediaLink.isSingleInput(copied) else {
             clipboardLink = nil
             return
         }

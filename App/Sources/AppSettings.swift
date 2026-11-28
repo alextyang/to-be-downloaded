@@ -386,7 +386,7 @@ final class AppSettings: ObservableObject {
             onboarded = true
             store.set(true, forKey: Key.onboarded)
         }
-        remoteControl = store.object(forKey: Key.remoteControl) as? Bool ?? true
+        remoteControl = AppConfig.isHeadlessServer
         globalShortcut = store.object(forKey: Key.globalShortcut) as? Bool ?? false
         cookieBrowser = CookieBrowser(rawValue: store.string(forKey: Key.cookieBrowser) ?? "")
         videoCodecPolicy = VideoCodecPolicy(

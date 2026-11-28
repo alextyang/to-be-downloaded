@@ -13,7 +13,6 @@ struct SettingsPane: View {
     @ObservedObject var appUpdater: AppUpdater
     @ObservedObject var ffmpeg: FFmpegInstaller
 
-    @State private var portText = ""
     @State private var showClearConfirm = false
     /// A browser whose cookies sit behind the keychain, waiting for the
     /// person to read what macOS is about to ask before it is turned on.
@@ -73,6 +72,12 @@ struct SettingsPane: View {
                     divider
                     row("Video format", detail: settings.videoContainer.detail, wraps: true) {
                         picker($settings.videoContainer, values: VideoContainer.allCases) { $0.label }
+                    }
+                    if settings.videoContainer == .mp4 || settings.videoContainer == .mkv {
+                        divider
+                        row("Video codec", detail: settings.videoCodecPolicy.detail, wraps: true) {
+                            picker($settings.videoCodecPolicy, values: VideoCodecPolicy.allCases) { $0.label }
+                        }
                     }
                     divider
                     row("Subtitles",
@@ -290,30 +295,6 @@ struct SettingsPane: View {
                     }
                 }
 
-                section("Remote Control") {
-                    row("Port", detail: "Requires a server restart") {
-                        HStack(spacing: Theme.Space.s8) {
-                            TextField("", text: $portText)
-                                .textFieldStyle(.roundedBorder)
-                                .frame(width: 70)
-                                .onSubmit(applyPort)
-                            Button("Apply & Restart", action: applyPort)
-                                .buttonStyle(.push)
-                                .disabled(UInt16(portText) == nil || UInt16(portText) == settings.port)
-                        }
-                    }
-                    divider
-                    row("Local address", detail: server.url ?? "Remote control is off") {
-                        Button("Copy") {
-                            guard let url = server.url else { return }
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(url, forType: .string)
-                        }
-                        .buttonStyle(.push)
-                        .disabled(server.url == nil)
-                    }
-                }
-
                 section("Library") {
                     row("Stored entries",
                         detail: "Removing entries never deletes the files on disk") {
@@ -375,7 +356,6 @@ struct SettingsPane: View {
             .frame(maxWidth: .infinity)
         }
         .scrollContentBackground(.hidden)
-        .onAppear { portText = String(settings.port) }
         // The naming pattern lives in the engine config: must be rebuilt
         // or the change only takes effect on the next app launch.
         .onChange(of: settings.filenameTemplate) { _ in manager.reconfigure() }
@@ -760,11 +740,6 @@ struct SettingsPane: View {
         NSWorkspace.shared.open(url)
     }
 
-    private func applyPort() {
-        guard let p = UInt16(portText), p != settings.port else { return }
-        settings.port = p
-        server.restart()
-    }
 }
 
 // MARK: - Credit Row

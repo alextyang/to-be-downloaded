@@ -30,6 +30,17 @@ enum AppConfig {
     /// Default port for the LAN HTTP server (M2).
     static let defaultPort: UInt16 = 8787
 
+    /// True when launched behind ops's port doorbell (`PORT`) or explicitly headless
+    /// (`TBD_HEADLESS=1`, `--headless`, `--port`). MacBook GUI launches run false.
+    nonisolated static var isHeadlessServer: Bool {
+        let env = ProcessInfo.processInfo.environment
+        if env["TBD_HEADLESS"] == "1" || env["PORT"] != nil {
+            return true
+        }
+        let args = CommandLine.arguments
+        return args.contains("--headless") || args.contains("--port")
+    }
+
     /// Names of binaries embedded in Resources/bin.
     static let ytDlpBinaryName = "yt-dlp"
     static let ffmpegBinaryName = "ffmpeg"

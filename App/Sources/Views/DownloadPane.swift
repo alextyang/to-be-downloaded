@@ -64,6 +64,10 @@ struct DownloadPane: View {
     @State private var ctxSponsorBlock = false
     @State private var ctxPreferHDR = false
     @State private var ctxHighFPS = true
+    @State private var ctxSplitChapters = false
+    @State private var ctxAudioLanguage = ""
+    @State private var ctxLiveFromStart = false
+    @State private var ctxWaitForVideo = false
 
     private var isValidURL: Bool { MediaLink.isSupported(trimmedURL) }
     private var hasInvalidInput: Bool { !trimmedURL.isEmpty && !isValidURL }
@@ -79,6 +83,10 @@ struct DownloadPane: View {
                        sponsorBlock: ctxSponsorBlock,
                        preferHDR: kind == .video && ctxPreferHDR,
                        preferHighFPS: (kind == .video && preview?.hasHighFPS == true) ? ctxHighFPS : nil,
+                       splitChapters: ctxSplitChapters,
+                       audioLanguage: ctxAudioLanguage.isEmpty ? nil : ctxAudioLanguage,
+                       liveFromStart: ctxLiveFromStart,
+                       waitForVideo: ctxWaitForVideo,
                        codecPolicy: settings.videoCodecPolicy)
     }
 
@@ -316,7 +324,7 @@ struct DownloadPane: View {
     /// A playlist link is excluded: the playlist sheet is already a
     /// confirmation step, and a better one.
     private var showsLinkPreview: Bool {
-        isValidURL && YouTubeLink.playlistURL(from: trimmedURL) == nil
+        isValidURL && !MediaLink.isPlaylistLike(trimmedURL)
     }
 
     /// The range bar sits in the card as soon as the duration is known: it
@@ -326,26 +334,55 @@ struct DownloadPane: View {
     private var linkPreviewCard: some View {
         VStack(alignment: .leading, spacing: Theme.Space.s10) {
             linkPreviewHeader
-            if let preview, preview.hasSponsorBlock || (kind == .video && (preview.hasHDR || preview.hasHighFPS)) {
-                HStack(spacing: Theme.Space.s6) {
-                    if preview.hasSponsorBlock {
-                        contextTogglePill(
-                            preview.sponsorSegmentsCount > 0
-                                ? "Skip sponsors · \(preview.sponsorSegmentsCount)"
-                                : "Skip sponsors",
-                            isOn: $ctxSponsorBlock
-                        )
+            if let preview,
+               preview.hasSponsorBlock
+                || preview.chapters.count > 1
+                || preview.audioLanguages.count > 1
+                || preview.isLive
+                || preview.isUpcoming
+                || (kind == .video && (preview.hasHDR || preview.hasHighFPS)) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: Theme.Space.s6) {
+                        if preview.hasSponsorBlock {
+                            contextTogglePill(
+                                preview.sponsorSegmentsCount > 0
+                                    ? "Skip sponsors · \(preview.sponsorSegmentsCount)"
+                                    : "Skip sponsors",
+                                isOn: $ctxSponsorBlock
+                            )
+                        }
+                        if kind == .video && preview.hasHDR {
+                            contextTogglePill("HDR", isOn: $ctxPreferHDR)
+                        }
+                        if kind == .video && preview.hasHighFPS {
+                            contextTogglePill(
+                                ctxHighFPS ? "\(preview.maxFPS ?? 60) fps" : "30 fps",
+                                isOn: $ctxHighFPS
+                            )
+                        }
+                        if preview.chapters.count > 1 && !preview.isLive && !preview.isUpcoming {
+                            contextTogglePill("Split all \(preview.chapters.count) chapters", isOn: $ctxSplitChapters)
+                        }
+                        if preview.isLive {
+                            contextTogglePill("From start", isOn: $ctxLiveFromStart)
+                        }
+                        if preview.isUpcoming {
+                            contextTogglePill("Wait for premiere", isOn: $ctxWaitForVideo)
+                        }
+                        if preview.audioLanguages.count > 1 {
+                            Picker("", selection: $ctxAudioLanguage) {
+                                Text("Audio: Original").tag("")
+                                ForEach(preview.audioLanguages, id: \.self) { lang in
+                                    Text("Audio: \(lang)").tag(lang)
+                                }
+                                if kind == .video && (settings.videoContainer == .mp4 || settings.videoContainer == .mkv) {
+                                    Text("Audio: All tracks").tag("all")
+                                }
+                            }
+                            .labelsHidden()
+                            .fixedSize()
+                        }
                     }
-                    if kind == .video && preview.hasHDR {
-                        contextTogglePill("HDR", isOn: $ctxPreferHDR)
-                    }
-                    if kind == .video && preview.hasHighFPS {
-                        contextTogglePill(
-                            ctxHighFPS ? "\(preview.maxFPS ?? 60) fps" : "30 fps",
-                            isOn: $ctxHighFPS
-                        )
-                    }
-                    Spacer(minLength: 0)
                 }
             }
             if showsTrimBar, let duration = preview?.duration {
@@ -557,7 +594,7 @@ struct DownloadPane: View {
             .buttonStyle(.plain)
             .disabled(!isValidURL || !manager.isReady || loadingPlaylist
                       || (isTrimming && !rangesAreValid))
-            .help(YouTubeLink.playlistURL(from: trimmedURL) != nil
+            .help(MediaLink.isPlaylistLike(trimmedURL)
                   ? "Choose what to download"
                   : isTrimming ? "Download the chosen parts" : "Download")
         }
@@ -893,8 +930,20 @@ struct DownloadPane: View {
 
     private func start() {
         guard isValidURL, manager.isReady, !loadingPlaylist else { return }
-        // A playlist link doesn't download by itself: ask first.
-        if YouTubeLink.playlistURL(from: trimmedURL) != nil {
+        let inputs = MediaLink.extractInputs(from: trimmedURL)
+        if inputs.count > 1 {
+            let entries = inputs.enumerated().map { idx, link in
+                Playlist.Entry(
+                    id: YouTubeLink.videoID(from: link) ?? "batch-\(idx)",
+                    title: link,
+                    duration: nil,
+                    customURL: YouTubeLink.videoID(from: link) == nil ? link : nil
+                )
+            }
+            playlist = Playlist(title: "\(entries.count) pasted links", entries: entries)
+            return
+        }
+        if MediaLink.isPlaylistLike(trimmedURL) {
             loadPlaylist()
             return
         }
@@ -916,6 +965,10 @@ struct DownloadPane: View {
         ctxSponsorBlock = false
         ctxPreferHDR = false
         ctxHighFPS = true
+        ctxSplitChapters = false
+        ctxAudioLanguage = ""
+        ctxLiveFromStart = false
+        ctxWaitForVideo = false
         urlText = ""
         preview = nil
         quickPreview = nil
@@ -923,7 +976,7 @@ struct DownloadPane: View {
     }
 
     private func loadPlaylist() {
-        guard let listURL = YouTubeLink.playlistURL(from: trimmedURL) else { return }
+        guard let listURL = YouTubeLink.playlistURL(from: trimmedURL) ?? (MediaLink.isPlaylistLike(trimmedURL) ? trimmedURL : nil) else { return }
         loadingPlaylist = true
         Task {
             let found = await manager.fetchPlaylist(urlString: listURL)
@@ -956,6 +1009,10 @@ struct DownloadPane: View {
         ctxSponsorBlock = false
         ctxPreferHDR = false
         ctxHighFPS = true
+        ctxSplitChapters = false
+        ctxAudioLanguage = ""
+        ctxLiveFromStart = false
+        ctxWaitForVideo = false
         guard showsLinkPreview else { return }
         try? await Task.sleep(nanoseconds: 250_000_000)
         guard !Task.isCancelled else { return }
