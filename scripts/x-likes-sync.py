@@ -494,16 +494,22 @@ def _download_with_ytdlp(tweet_id: str) -> bool:
         return False
 
 
-def _download_mp4_variants_direct(tweet_id: str, urls: List[str], opener: urllib.request.OpenerDirector) -> bool:
+def _download_mp4_variants_direct(
+    tweet_id: str, urls: List[str], opener: urllib.request.OpenerDirector
+) -> Tuple[bool, bool]:
+    """Download direct MP4 variants; report (ok_any, permanent_unavailable)."""
     if not urls:
-        return False
+        return False, False
     ok_any = False
+    attempted = 0
+    permanent_failures = 0
     for idx, media_url in enumerate(urls, start=1):
         suffix = "" if len(urls) == 1 else f"-{idx}"
         dest = TARGET_DIR / f"x-video [{tweet_id}]{suffix}.mp4"
         if dest.exists():
             ok_any = True
             continue
+        attempted += 1
         tmp = TARGET_DIR / f".tmp-{tweet_id}{suffix}.mp4.part"
         req = urllib.request.Request(media_url, headers={"User-Agent": USER_AGENT})
         try:
@@ -515,12 +521,23 @@ def _download_mp4_variants_direct(tweet_id: str, urls: List[str], opener: urllib
                     out.write(chunk)
             os.replace(tmp, dest)
             ok_any = True
+        except urllib.error.HTTPError as exc:
+            if exc.code in (403, 404, 410):
+                permanent_failures += 1
         except Exception:
+            pass
+        finally:
             try:
                 tmp.unlink(missing_ok=True)
             except OSError:
                 pass
-    return ok_any
+    permanent_unavailable = (
+        not ok_any
+        and bool(urls)
+        and attempted > 0
+        and permanent_failures == attempted
+    )
+    return ok_any, permanent_unavailable
 
 
 def write_anonymous_state(status: str, pages: int, scanned: int, downloaded: int, skipped: int, errors: int) -> None:
@@ -642,11 +659,19 @@ def main() -> int:
                 skipped += 1
                 continue
 
-            if _download_with_ytdlp(tid) or _download_mp4_variants_direct(tid, mp4_urls, opener):
+            if _download_with_ytdlp(tid):
                 append_archive(tid, archived)
                 downloaded += 1
             else:
-                errors += 1
+                ok_direct, perm_unavail = _download_mp4_variants_direct(tid, mp4_urls, opener)
+                if ok_direct:
+                    append_archive(tid, archived)
+                    downloaded += 1
+                elif perm_unavail:
+                    append_archive(tid, archived)
+                    skipped += 1
+                else:
+                    errors += 1
 
         if not next_cursor or next_cursor in seen_cursors or new_tweets_on_page == 0:
             break
